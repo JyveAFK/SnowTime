@@ -100,6 +100,43 @@ everything does. These notes are the reasons and the checks.
   puts that inside a RiderModel or Board, so animations and edge tilt still work. Tested
   headless with a capsule rider and a box board. README has the facing and origin notes.
 
+## Second round (10 Dec evening, owner's list)
+
+- Time of day: "Match my clock" first and default, as in Marble (`world/daylight.gd` there):
+  `LOOKS` and `CLOCK_KEYS` in main.gd, blended by the hour, re-applied every 30 s. A Night
+  look was added for the clock. Saved under a new key (`time_choice`), since the order changed.
+- Launch seed: HHMMSS, as Marble.
+- Custom renamed Stylised (enums `STYLISED`).
+- Trees: the owner said they don't look like the other noise terrains. DownhillTerrain now
+  has NoisyTerrain's tree presets and impostors; the title has a Tree style choice next to the
+  amount. Snow is added to every preset.
+- Title: `view_radius` 500 m (new in DownhillTerrain). 109 cells, 2.5 s headless (was 237, 8 s).
+- Camera: a fifth style, FAR (13 m back, 6.5 m up, looks 22 m ahead).
+- Tree crashes (owner: hard to see the way in thick trees): getting up after a tree crash
+  moves you to the nearest gap with no trees within 4 m and a clear 18 m downhill, a trail
+  preferred. `tools/gap_test.gd`: 9 of 12 crashes in thick trees moved (23 m on average); the
+  rest had no gap within the search.
+- Fixed: "axis must be normalized" errors from slerp in `_place` (almost equal vectors).
+
+## Slalom and Downhill race
+
+- Owner's brief: Slalom (red and blue flags, weave left and right in turn, short/medium/long,
+  gentle to twisty), Downhill race (pairs of flags, a very wide piste, gentle and light to
+  very twisty and steep), both from high up to a finish and a stop in front of a village like
+  Downhill Surf's, its scoring card, a next mountain button, and chairlifts on pylons.
+- Choices made: a missed flag is +3 s; slalom flags are passed on their outside; the card
+  shows the best time per mountain, mode, length and style; tree crashes in a race put you
+  back on the piste (`Snowboarder.cllRejoin`), Freestyle keeps the gap search.
+- `main.gd _set_course` sets DownhillTerrain's Course group from the choices. A change of
+  mode, length or style rebuilds the mountain (`_built_key`).
+- `race.gd`: course points (world) from the settings; the rider's place is found near the
+  last one (`_locate`); a flag is judged when the rider passes its point. Props are built in
+  scene space while the node is at the origin; it is in the shift group.
+- The autopilot aims at `Race.aim_point` (a little outside the next slalom flag). On the
+  title it rides the course again and again. It still clips trees on steep slaloms.
+- Tests: autoplay slalom (600 m, seed 31) finished 17 of 21 flags with 2 tree crashes;
+  downhill (1.5 km, twisty and steep) 16 of 16, no crashes.
+
 ## Known, not done
 
 - The terrain's rises drop away very steeply on their far side (it was made for flying over,

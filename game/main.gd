@@ -12,7 +12,9 @@ extends Node3D
 ## slope or trees) reloads the scene and starts riding at once.
 ##
 ## Command line (after --): --autoplay (ride on autopilot, no title), --seconds=N (quit after
-## N seconds of riding, printing the run), --fast=N (time scale), --seed=N, --trees=0..3, --slope=0..3 (3 = custom),
+## N seconds of riding, printing the run), --fast=N (time scale), --seed=N, --trees=0..3, --slope=0..3 (3 = stylised),
+## --tree-style=0..3, --time=0..5 (0 = match my clock), --camera=0..4, --mode=0..2 (freestyle,
+## slalom, downhill race), --length=0..2, --style=0..3,
 ## --shots=DIR (a shot of the title, then screenshots every few seconds of riding on
 ## autopilot, with --shot-every=S; needs a display), --noclouds.
 
@@ -21,11 +23,14 @@ enum State { LOADING, TITLE, RIDING, MENU }
 ## The terrain settings every run starts from (DownhillTerrainSettings: slope, the valley's
 ## wander, ledges, rises, hills, frozen pools, snow). Edit game/mountain.tres in the
 ## inspector. The title screen's Slope and Trees then set the tilt and the trees on a copy
-## (each has a "Custom" choice that keeps this file's values), and its Mountain sets the seed.
+## (each has a "Stylised" choice that keeps this file's values), and its Mountain sets the seed.
 @export var resMountain: DownhillTerrainSettings
 ## The title screen draws only the nearest big cells (a quick start), in thick haze, with
 ## the camera close in; Ride widens the view to the Detail setting.
 @export var intTitleViewCells := 1
+## On the title only the ground within this many metres of the rider gets fine cells (the
+## rest stays coarse, hidden in the haze), so it is ready quickly.
+@export var fltTitleViewRadius := 500.0
 @export var fltTitleFog := 0.0022
 @export_group("Your own models")
 ## Your own rider and board, instead of the built-in ones: drop an imported model (a .glb,
@@ -58,6 +63,8 @@ var nodClouds: DownhillCloudRenderer
 var nodAtmosphere: DownhillTerrainAtmosphere
 var nodHud: Hud
 var nodAudio: RideAudio
+## The race (Slalom or Downhill race), or null in Freestyle.
+var nodRace: Race
 
 var _nodFocus: Node3D
 var _nodSun: DirectionalLight3D
@@ -81,6 +88,10 @@ var _bolLoadShot := false
 var _intViewCells := 5
 var _fltFogNow := -1.0
 var _fltFogTarget := 0.00005
+var _fltClockCheck := 0.0
+var _fltSinceFinish := -1.0 # Seconds since the finish line (-1: not finished).
+var _bolCardShown := false
+var _dicFinish := {}
 
 
 func _ready() -> void:
@@ -97,6 +108,18 @@ func _ready() -> void:
 			GameSettings.slope = clampi(int(strArg.trim_prefix("--slope=")), 0, GameSettings.SLOPE_NAMES.size() - 1)
 		elif strArg.begins_with("--trees="):
 			GameSettings.trees = clampi(int(strArg.trim_prefix("--trees=")), 0, GameSettings.TREES_NAMES.size() - 1)
+		elif strArg.begins_with("--mode="):
+			GameSettings.play_mode = clampi(int(strArg.trim_prefix("--mode=")), 0, GameSettings.PLAY_NAMES.size() - 1)
+		elif strArg.begins_with("--length="):
+			GameSettings.course_length = clampi(int(strArg.trim_prefix("--length=")), 0, 2)
+		elif strArg.begins_with("--style="):
+			GameSettings.course_style = clampi(int(strArg.trim_prefix("--style=")), 0, 3)
+		elif strArg.begins_with("--time="):
+			GameSettings.time_of_day = clampi(int(strArg.trim_prefix("--time=")), 0, GameSettings.TIME_NAMES.size() - 1)
+		elif strArg.begins_with("--tree-style="):
+			GameSettings.tree_style = clampi(int(strArg.trim_prefix("--tree-style=")), 0, GameSettings.TREE_STYLE_NAMES.size() - 1)
+		elif strArg.begins_with("--camera="):
+			GameSettings.camera_style = clampi(int(strArg.trim_prefix("--camera=")), 0, GameSettings.CAMERA_NAMES.size() - 1)
 		elif strArg.begins_with("--shots="):
 			_strShotsDir = strArg.trim_prefix("--shots=")
 			DirAccess.make_dir_recursive_absolute(_strShotsDir)
@@ -109,11 +132,14 @@ func _ready() -> void:
 	add_child(nodHud)
 	nodHud.ride_pressed.connect(_on_ride_pressed)
 	nodHud.resume_pressed.connect(_resume)
-	nodHud.restart_pressed.connect(func() -> void: _reload(true))
+	nodHud.restart_pressed.connect(_restart)
 	nodHud.new_mountain_pressed.connect(func() -> void:
 		GameSettings.ride_seed += 1
 		_reload(true))
 	nodHud.title_pressed.connect(_to_title)
+	nodHud.next_mountain_pressed.connect(func() -> void:
+		GameSettings.ride_seed += 1
+		_reload(true))
 	nodHud.set_loading(true, "Building the mountain…", GameSettings.first_load)
 	nodHud.show_title(false)
 	nodRider.visible = false
@@ -134,13 +160,15 @@ func _build_world() -> void:
 	var resSettings := resMountain.duplicate(true) as DownhillTerrainSettings
 	resSettings.ensure_defaults()
 	resSettings.seed = GameSettings.ride_seed
-	if GameSettings.slope != GameSettings.Slope.CUSTOM:
+	if GameSettings.slope != GameSettings.Slope.STYLISED:
 		resSettings.tilt_degrees = GameSettings.SLOPE_DEGREES[GameSettings.slope]
 		# Steeper mountains need taller hills to still have hills (see DownhillTerrain's README).
 		resSettings.detail_height = lerpf(420.0, 620.0, clampf((resSettings.tilt_degrees - 12.0) / 15.0, 0.0, 1.0))
-	if GameSettings.trees != GameSettings.Trees.CUSTOM:
+	if GameSettings.trees != GameSettings.Trees.STYLISED:
 		resSettings.forest_amount = GameSettings.TREES_AMOUNT[GameSettings.trees]
-	_dicBuilt = {"seed": GameSettings.ride_seed, "slope": GameSettings.slope, "trees": GameSettings.trees}
+	if GameSettings.is_race():
+		_set_course(resSettings)
+	_dicBuilt = _built_key()
 
 	_nodFocus = Node3D.new()
 	_nodFocus.name = "TerrainFocus"
@@ -158,9 +186,12 @@ func _build_world() -> void:
 	var intArray: Array = GameSettings.detail_terrain()
 	_intViewCells = intArray[0]
 	# Straight into a ride: the full view now. The title: a small patch first.
-	nodTerrain.view_cells = _intViewCells if (GameSettings.ride_on_load or _bolAutoplay) else mini(intTitleViewCells, _intViewCells)
+	var bolStraightOn := GameSettings.ride_on_load or _bolAutoplay
+	nodTerrain.view_cells = _intViewCells if bolStraightOn else mini(intTitleViewCells, _intViewCells)
+	nodTerrain.view_radius = 0.0 if bolStraightOn else fltTitleViewRadius
 	nodTerrain.cell_resolution = intArray[1]
 	nodTerrain.tree_grid = intArray[2]
+	nodTerrain.tree_preset = GameSettings.tree_style as DownhillTerrain.TreePreset
 	add_child(nodTerrain)
 
 	if DisplayServer.get_name() != "headless" and not OS.get_cmdline_user_args().has("--noclouds"):
@@ -192,6 +223,10 @@ func _build_world() -> void:
 	add_child(nodRider)
 	nodRider.setup(nodTerrain)
 	nodRider.crashed.connect(func() -> void: print("[SnowTime] down in the snow: %s (%d so far)" % [nodRider.strCrashReason, nodRider.intCrashes]))
+	nodRider.moved_to_gap.connect(func() -> void:
+		print("[SnowTime] up again in a gap in the trees")
+		if nodCamera != null:
+			nodCamera.snap())
 
 	nodCamera = ChaseCamera.new()
 	nodCamera.name = "ChaseCamera"
@@ -208,28 +243,110 @@ func _build_world() -> void:
 		GameSettings.TREES_NAMES[GameSettings.trees], GameSettings.DETAIL_NAMES[GameSettings.detail]])
 
 
+## The sky for each time of day: sun elevation and azimuth (degrees from downhill), sun
+## colour and energy, sky top and horizon, and the sky's own brightness. NIGHT's "sun" is the
+## moon. CLOCK blends these by the local time (CLOCK_KEYS), as Marble's "Match my clock" does.
+const LOOKS := {
+	GameSettings.TimeOfDay.MORNING: {"elev": 14.0, "azim": 120.0, "sun": Color(1.0, 0.86, 0.7), "energy": 1.0,
+		"top": Color(0.36, 0.52, 0.8), "horizon": Color(0.86, 0.82, 0.84), "sky": 1.0},
+	GameSettings.TimeOfDay.MIDDAY: {"elev": 52.0, "azim": 150.0, "sun": Color(1.0, 0.98, 0.94), "energy": 1.15,
+		"top": Color(0.3, 0.5, 0.84), "horizon": Color(0.74, 0.82, 0.92), "sky": 1.0},
+	GameSettings.TimeOfDay.AFTERNOON: {"elev": 30.0, "azim": 210.0, "sun": Color(1.0, 0.94, 0.84), "energy": 1.2,
+		"top": Color(0.32, 0.5, 0.82), "horizon": Color(0.8, 0.84, 0.9), "sky": 1.0},
+	GameSettings.TimeOfDay.SUNSET: {"elev": 5.0, "azim": 235.0, "sun": Color(1.0, 0.62, 0.38), "energy": 0.9,
+		"top": Color(0.3, 0.36, 0.62), "horizon": Color(0.98, 0.7, 0.52), "sky": 0.9},
+	GameSettings.TimeOfDay.NIGHT: {"elev": 40.0, "azim": 190.0, "sun": Color(0.62, 0.72, 1.0), "energy": 0.32,
+		"top": Color(0.02, 0.04, 0.12), "horizon": Color(0.1, 0.14, 0.26), "sky": 0.35},
+}
+## Match my clock: [hour, look] over the day, blended in between.
+const CLOCK_KEYS := [[0.0, GameSettings.TimeOfDay.NIGHT], [5.0, GameSettings.TimeOfDay.NIGHT],
+	[7.0, GameSettings.TimeOfDay.MORNING], [10.5, GameSettings.TimeOfDay.MIDDAY], [14.0, GameSettings.TimeOfDay.MIDDAY],
+	[16.0, GameSettings.TimeOfDay.AFTERNOON], [18.0, GameSettings.TimeOfDay.SUNSET], [19.3, GameSettings.TimeOfDay.SUNSET],
+	[20.8, GameSettings.TimeOfDay.NIGHT], [24.0, GameSettings.TimeOfDay.NIGHT]]
+
+
+## The look for a time-of-day choice (for CLOCK, the blend for `fltHour`, or now).
+static func look_for(intChoice: int, fltHour := -1.0) -> Dictionary:
+	if intChoice != GameSettings.TimeOfDay.CLOCK:
+		return LOOKS.get(intChoice, LOOKS[GameSettings.TimeOfDay.MIDDAY])
+	if fltHour < 0.0:
+		var dicNow := Time.get_time_dict_from_system()
+		fltHour = float(dicNow.hour) + float(dicNow.minute) / 60.0
+	for intI in CLOCK_KEYS.size() - 1:
+		var arrA: Array = CLOCK_KEYS[intI]
+		var arrB: Array = CLOCK_KEYS[intI + 1]
+		if fltHour >= float(arrA[0]) and fltHour <= float(arrB[0]):
+			var fltF := (fltHour - float(arrA[0])) / maxf(float(arrB[0]) - float(arrA[0]), 0.001)
+			return _blend_look(LOOKS[arrA[1]], LOOKS[arrB[1]], smoothstep(0.0, 1.0, fltF))
+	return LOOKS[GameSettings.TimeOfDay.NIGHT]
+
+
+static func _blend_look(dicA: Dictionary, dicB: Dictionary, fltF: float) -> Dictionary:
+	var dicOut := {}
+	for strKey: String in dicA:
+		if dicA[strKey] is Color:
+			dicOut[strKey] = (dicA[strKey] as Color).lerp(dicB[strKey], fltF)
+		elif strKey == "azim":
+			dicOut[strKey] = rad_to_deg(lerp_angle(deg_to_rad(dicA[strKey]), deg_to_rad(dicB[strKey]), fltF))
+		else:
+			dicOut[strKey] = lerpf(dicA[strKey], dicB[strKey], fltF)
+	return dicOut
+
+
+## What the mountain was built from: a change to any of these needs a new mountain.
+func _built_key() -> Dictionary:
+	var dicKey := {"seed": GameSettings.ride_seed, "slope": GameSettings.slope, "trees": GameSettings.trees,
+		"tree_style": GameSettings.tree_style, "mode": GameSettings.play_mode}
+	if GameSettings.is_race():
+		dicKey.length = GameSettings.course_length
+		dicKey.style = GameSettings.course_style
+	return dicKey
+
+
+## The race course on the terrain settings, from the play mode, length and style.
+## Slalom: a narrow piste on the chosen slope, swinging more as the style gets twistier.
+## Downhill race: a wide piste whose style sets the slope too, from gentle and light to wild.
+func _set_course(resSettings: DownhillTerrainSettings) -> void:
+	var intStyle := clampi(GameSettings.course_style, 0, 3)
+	resSettings.course = true
+	resSettings.course_start = Vector2.ZERO
+	if GameSettings.play_mode == GameSettings.PlayMode.SLALOM:
+		resSettings.course_length = GameSettings.SLALOM_LENGTHS[GameSettings.course_length]
+		resSettings.course_width = 34.0
+		resSettings.course_swing = [8.0, 16.0, 26.0, 36.0][intStyle]
+		resSettings.course_swing_length = [420.0, 320.0, 240.0, 180.0][intStyle]
+		resSettings.course_forest_band = 30.0
+	else:
+		resSettings.course_length = GameSettings.DOWNHILL_LENGTHS[GameSettings.course_length]
+		resSettings.course_width = 64.0
+		resSettings.course_swing = [15.0, 35.0, 60.0, 85.0][intStyle]
+		resSettings.course_swing_length = [520.0, 380.0, 280.0, 210.0][intStyle]
+		resSettings.course_forest_band = 34.0
+		resSettings.tilt_degrees = [12.0, 17.0, 22.0, 27.0][intStyle]
+		resSettings.detail_height = lerpf(420.0, 620.0, clampf((resSettings.tilt_degrees - 12.0) / 15.0, 0.0, 1.0))
+
+
 ## Time of day and weather (live), and the camera style.
 func _apply_look() -> void:
-	# Sun: [elevation, azimuth from downhill, colour, energy]; the sky: [top, horizon].
-	var arrSun: Array = [
-		[14.0, 120.0, Color(1.0, 0.86, 0.7), 1.0, Color(0.36, 0.52, 0.8), Color(0.86, 0.82, 0.84)],
-		[52.0, 150.0, Color(1.0, 0.98, 0.94), 1.15, Color(0.3, 0.5, 0.84), Color(0.74, 0.82, 0.92)],
-		[30.0, 210.0, Color(1.0, 0.94, 0.84), 1.2, Color(0.32, 0.5, 0.82), Color(0.8, 0.84, 0.9)],
-		[5.0, 235.0, Color(1.0, 0.62, 0.38), 0.9, Color(0.3, 0.36, 0.62), Color(0.98, 0.7, 0.52)],
-	][GameSettings.time_of_day]
-	_nodSun.rotation_degrees = Vector3(-arrSun[0], arrSun[1], 0.0)
-	_nodSun.light_color = arrSun[2]
-	_nodSun.light_energy = arrSun[3]
+	var dicLook := look_for(GameSettings.time_of_day)
+	_nodSun.rotation_degrees = Vector3(-float(dicLook.elev), float(dicLook.azim), 0.0)
+	_nodSun.light_color = dicLook.sun
+	_nodSun.light_energy = dicLook.energy
 	var resSky := _nodWorld.environment.sky.sky_material as ProceduralSkyMaterial
 	var bolSnowing := GameSettings.weather == GameSettings.Weather.SNOWING
-	var colTop: Color = arrSun[4]
-	var colHorizon: Color = arrSun[5]
+	var colTop: Color = dicLook.top
+	var colHorizon: Color = dicLook.horizon
 	if bolSnowing:
-		colTop = colTop.lerp(Color(0.7, 0.74, 0.8), 0.6)
-		colHorizon = colHorizon.lerp(Color(0.85, 0.87, 0.9), 0.6)
+		# Overcast: greyer, by the same share whatever the light (so night stays dark).
+		var fltGrey := colHorizon.get_luminance()
+		colTop = colTop.lerp(Color(fltGrey, fltGrey * 1.03, fltGrey * 1.08), 0.6)
+		colHorizon = colHorizon.lerp(Color(fltGrey, fltGrey * 1.02, fltGrey * 1.05) * 1.1, 0.6)
 		_nodSun.light_energy *= 0.55
 	resSky.sky_top_color = colTop
 	resSky.sky_horizon_color = colHorizon
+	resSky.ground_horizon_color = colHorizon
+	resSky.energy_multiplier = dicLook.sky
+	_nodWorld.environment.ambient_light_energy = lerpf(0.35, 1.0, clampf(float(dicLook.sky), 0.0, 1.0))
 	if nodAtmosphere != null:
 		_fltFogTarget = 0.00035 if bolSnowing else 0.00005
 	_set_snowfall(900 if bolSnowing else 0)
@@ -287,7 +404,19 @@ func _on_origin_shifted(vc3Offset: Vector3) -> void:
 func _start() -> void:
 	# The mountain is ready: put the rider at the top, then the title (or straight on).
 	GameSettings.first_load = false
-	nodRider.place_at(Vector3.ZERO)
+	nodRider.bolGapAfterTree = not GameSettings.is_race() # Freestyle only
+	if GameSettings.is_race():
+		nodRace = Race.new()
+		add_child(nodRace)
+		nodRace.setup(nodTerrain, GameSettings.play_mode, GameSettings.course_style)
+		nodRace.finished.connect(_on_race_finished)
+		nodRider.cllRejoin = nodRace.rejoin
+		nodRace.gate_passed.connect(func(bolMade: bool) -> void:
+			if state == State.RIDING:
+				nodHud.flash_gate(bolMade))
+		_to_race_start()
+	else:
+		nodRider.place_at(Vector3.ZERO)
 	nodRider.visible = true
 	nodRider.bolRiding = true
 	nodCamera.snap()
@@ -306,7 +435,7 @@ func _start() -> void:
 
 func _on_ride_pressed() -> void:
 	GameSettings.save_settings()
-	if GameSettings.ride_seed != _dicBuilt.seed or GameSettings.slope != _dicBuilt.slope or GameSettings.trees != _dicBuilt.trees:
+	if _built_key() != _dicBuilt:
 		_reload(true)
 		return
 	_begin_ride()
@@ -316,12 +445,64 @@ func _begin_ride() -> void:
 	state = State.RIDING
 	nodRider.bolAutopilot = _bolAutoplay
 	nodRider.fltAutoSpeed = 16.0
+	if nodRace != null:
+		_to_race_start()
+		nodRider.fltAutoSpeed = 22.0 if GameSettings.play_mode == GameSettings.PlayMode.DOWNHILL else 10.0
 	nodRider.reset_stats()
-	if nodTerrain.view_cells != _intViewCells:
+	if nodTerrain.view_cells != _intViewCells or nodTerrain.view_radius > 0.0:
+		nodTerrain.view_radius = 0.0
 		nodTerrain.set_view_cells(_intViewCells) # the whole mountain now
 	nodHud.show_title(false)
 	nodHud.show_riding(true)
 	nodCamera.snap()
+
+
+## Back to the top of the course: flags up, clock reset, the rider stood at the start.
+func _to_race_start() -> void:
+	nodRace.reset()
+	nodRider.place_at(nodRace.start_position())
+	nodRider.fltHeading = nodRace.start_heading()
+	nodRider.vc3Velocity = Vector3.ZERO
+	nodRider.reset_stats()
+	_fltSinceFinish = -1.0
+	_bolCardShown = false
+	nodHud.hide_finish()
+	nodCamera.snap()
+
+
+func _on_race_finished(dicStats: Dictionary) -> void:
+	_fltSinceFinish = 0.0
+	if state != State.RIDING:
+		return
+	var strKey := "%s-%d-%d-%d" % [GameSettings.PLAY_NAMES[GameSettings.play_mode], _dicBuilt.seed, GameSettings.course_length, GameSettings.course_style]
+	dicStats.best = GameSettings.best_time(strKey)
+	dicStats.new_best = GameSettings.record_time(strKey, dicStats.total)
+	dicStats.seed = _dicBuilt.seed
+	_dicFinish = dicStats
+	print("[SnowTime] finished: %.2f s + %d missed = %.2f s, %d / %d flags, top %.0f km/h, %d crashes%s" % [
+		dicStats.time, dicStats.missed, dicStats.total, dicStats.made, dicStats.gates, dicStats.top_kmh, dicStats.crashes,
+		" (new best)" if dicStats.new_best else ""])
+
+
+## After the finish: brake to a stop on the run-out in front of the village, then the card.
+func _after_finish(fltDelta: float) -> void:
+	_fltSinceFinish += fltDelta
+	if state == State.RIDING and not _bolAutoplay:
+		nodRider.bolAutopilot = false
+		var vc3To := nodRace.stop_position() - nodRider.global_position
+		var fltWant := atan2(-vc3To.x, -vc3To.z)
+		nodRider.fltInputLean = clampf(-wrapf(fltWant - nodRider.fltHeading, -PI, PI) * 1.5, -0.6, 0.6)
+		nodRider.fltInputBrake = clampf(0.25 + _fltSinceFinish * 0.25, 0.0, 1.0)
+		nodRider.fltInputPush = 0.0
+		nodRider.fltInputDrift = 0.0
+	if not _bolCardShown and (nodRider.fltSpeed < 1.0 or _fltSinceFinish > 7.0) and state == State.RIDING:
+		_bolCardShown = true
+		nodHud.show_finish(_dicFinish)
+		if _fltQuitAfter > 0.0:
+			_fltQuitAfter = nodRider.fltRideTime + 2.5 # test runs: done
+		if _strShotsDir != "":
+			get_tree().create_timer(1.6).timeout.connect(func() -> void:
+				get_viewport().get_texture().get_image().save_png("%s/finish.png" % _strShotsDir))
 
 
 func _reload(bolRide: bool) -> void:
@@ -331,11 +512,24 @@ func _reload(bolRide: bool) -> void:
 	get_tree().reload_current_scene()
 
 
+## Restart: a race goes back to its start at once; Freestyle builds the mountain again.
+func _restart() -> void:
+	if nodRace != null:
+		nodHud.close_menu()
+		get_tree().paused = false
+		state = State.RIDING
+		_to_race_start()
+		nodRider.bolAutopilot = _bolAutoplay
+		nodHud.show_riding(true)
+		return
+	_reload(true)
+
+
 func _pause() -> void:
 	if state != State.RIDING:
 		return
 	state = State.MENU
-	nodHud.show_menu("Mountain %d · %s slope · %s · %s · %s" % [_dicBuilt.seed, GameSettings.SLOPE_NAMES[_dicBuilt.slope],
+	nodHud.show_menu("%s · Mountain %d · %s slope · %s · %s · %s" % [GameSettings.PLAY_NAMES[_dicBuilt.mode], _dicBuilt.seed, GameSettings.SLOPE_NAMES[_dicBuilt.slope],
 		GameSettings.TREES_NAMES[_dicBuilt.trees], GameSettings.TIME_NAMES[GameSettings.time_of_day], GameSettings.WEATHER_NAMES[GameSettings.weather]])
 
 
@@ -349,6 +543,9 @@ func _resume() -> void:
 
 func _to_title() -> void:
 	nodHud.close_menu()
+	nodHud.hide_finish()
+	if nodRace != null:
+		_to_race_start()
 	state = State.TITLE
 	nodRider.bolAutopilot = true
 	nodRider.fltAutoSpeed = 9.0
@@ -388,7 +585,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			nodAudio.set_muted(not nodAudio.muted)
 		KEY_R:
 			if state == State.RIDING:
-				_reload(true)
+				_restart()
 		KEY_N:
 			if state == State.RIDING:
 				GameSettings.ride_seed += 1
@@ -401,6 +598,12 @@ func _stick_curve(fltValue: float) -> float:
 
 func _process(fltDelta: float) -> void:
 	_update_fog(fltDelta)
+	if GameSettings.time_of_day == GameSettings.TimeOfDay.CLOCK:
+		# Match my clock: the light moves on with the time.
+		_fltClockCheck += fltDelta
+		if _fltClockCheck > 30.0:
+			_fltClockCheck = 0.0
+			_apply_look()
 	if state == State.LOADING:
 		nodCamera.sky_wait(fltDelta)
 		_fltLoadClock += fltDelta
@@ -423,6 +626,20 @@ func _process(fltDelta: float) -> void:
 			nodCamera.look_yaw += fltLean * 1.4 * fltDelta + _vc2LookDrag.x
 			nodCamera.look_pitch -= _vc2LookDrag.y
 	_vc2LookDrag = Vector2.ZERO
+	if nodRace != null:
+		if nodRider.bolAutopilot:
+			nodRider.bolAutoAim = true
+			nodRider.vc3AutoAim = nodRace.aim_point(nodRider.global_position)
+		nodRace.update(fltDelta, nodRider)
+		if nodRace.phase == Race.Phase.FINISHED:
+			if state == State.TITLE:
+				if nodRider.fltSpeed < 2.0 or _fltSinceFinish > 8.0:
+					_to_race_start() # the title rides the course again and again
+				else:
+					_fltSinceFinish += fltDelta
+					nodRider.fltAutoSpeed = 2.0 # slow down on the run-out
+			else:
+				_after_finish(fltDelta)
 	nodRider.step(fltDelta)
 	# The terrain's focus runs ahead of the rider, so the ground ahead is built first.
 	var fltAhead := minf(nodRider.fltSpeed * fltFocusSeconds, fltFocusMax)
@@ -441,6 +658,8 @@ func _process(fltDelta: float) -> void:
 	nodAudio.update(fltDelta, nodRider.fltSpeed if nodRider.mode == Snowboarder.Mode.RIDE else 0.0, false, 0.0, nodRider.fltSpray, nodRider.fltIce)
 	if state == State.RIDING:
 		nodHud.update_ride(nodRider)
+		if nodRace != null:
+			nodHud.update_race(nodRace)
 		if nodHud.bolDebugVisible:
 			nodHud.set_debug(_debug_text())
 		_watch(fltDelta)

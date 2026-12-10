@@ -6,23 +6,42 @@ extends Node
 
 signal changed
 
-enum Slope { GENTLE, STEEP, EXTREME, CUSTOM }
-enum Trees { SPARSE, FOREST, DENSE, CUSTOM }
+enum Slope { GENTLE, STEEP, EXTREME, STYLISED }
+enum Trees { SPARSE, FOREST, DENSE, STYLISED }
 enum Weather { CLEAR, SNOWING }
-enum TimeOfDay { MORNING, MIDDAY, AFTERNOON, SUNSET }
+## CLOCK ("Match my clock", as in Marble) blends the others by the local time.
+enum TimeOfDay { CLOCK, MORNING, MIDDAY, AFTERNOON, SUNSET, NIGHT }
 enum Detail { LOW, MEDIUM, HIGH }
+## Freestyle: the endless mountain. Slalom: weave round red and blue flags, left and right
+## in turn. Downhill race: between pairs of flags down a wide piste. Both race against the
+## clock to a finish in a village, with a lift beside the course.
+enum PlayMode { FREESTYLE, SLALOM, DOWNHILL }
+enum CourseLength { SHORT, MEDIUM, LONG }
 
-const SLOPE_NAMES := ["Gentle", "Steep", "Extreme", "Custom"]
-## The mountain's tilt for each, in degrees (DownhillTerrainSettings.tilt_degrees). Custom
+const SLOPE_NAMES := ["Gentle", "Steep", "Extreme", "Stylised"]
+## The mountain's tilt for each, in degrees (DownhillTerrainSettings.tilt_degrees). Stylised
 ## keeps the tilt (and hills) set in game/mountain.tres.
 const SLOPE_DEGREES := [12.0, 19.0, 27.0]
-const TREES_NAMES := ["Sparse", "Forest", "Dense forest", "Custom"]
-## DownhillTerrainSettings.forest_amount for each (Custom keeps game/mountain.tres's).
+const TREES_NAMES := ["Sparse", "Forest", "Dense forest", "Stylised"]
+## DownhillTerrainSettings.forest_amount for each (Stylised keeps game/mountain.tres's).
 const TREES_AMOUNT := [0.25, 0.45, 0.62]
 const WEATHER_NAMES := ["Clear", "Snowing"]
-const TIME_NAMES := ["Morning", "Midday", "Afternoon", "Sunset"]
-const CAMERA_NAMES := ["Close", "Wide in tight turns", "Very close", "Tight"]
+const TIME_NAMES := ["Match my clock", "Morning", "Midday", "Afternoon", "Sunset", "Night"]
+## The built-in trees (DownhillTerrain.tree_preset, in its order).
+const TREE_STYLE_NAMES := ["Conifer", "Palm", "Broadleaf", "Tall pine"]
+const CAMERA_NAMES := ["Close", "Wide in tight turns", "Very close", "Tight", "Far and high"]
 const DETAIL_NAMES := ["Low", "Medium", "High"]
+const PLAY_NAMES := ["Freestyle", "Slalom", "Downhill race"]
+const LENGTH_NAMES := ["Short", "Medium", "Long"]
+## The course's shape, from gentle to wild. For Slalom it sets how the flags weave; for the
+## Downhill race it also sets the slope (gentle and light up to twisty and steep).
+const SLALOM_STYLE_NAMES := ["Gentle turns", "Flowing", "Twisty", "Turny"]
+const DOWNHILL_STYLE_NAMES := ["Gentle, light slope", "Rolling", "Twisty and steep", "Wild"]
+## Course lengths in metres along the course: [short, medium, long].
+const SLALOM_LENGTHS := [600.0, 1100.0, 1800.0]
+const DOWNHILL_LENGTHS := [1500.0, 3000.0, 5000.0]
+## Seconds added for each flag missed.
+const MISS_PENALTY := 3.0
 ## Actions the player can rebind, with their names on the options screen.
 const ACTIONS := {
 	"lean_left": "Lean left", "lean_right": "Lean right", "brake": "Brake",
@@ -30,6 +49,7 @@ const ACTIONS := {
 }
 const BUSES := ["Wind"]
 const PATH := "user://settings.cfg"
+const RECORDS_PATH := "user://records.cfg"
 
 # --- Kept between sessions ---
 var volume := {"Master": 0.9, "Wind": 0.8}
@@ -38,12 +58,18 @@ var detail: int = Detail.MEDIUM
 var fullscreen := false
 
 # --- The next run ---
+var play_mode: int = PlayMode.FREESTYLE
+var course_length: int = CourseLength.MEDIUM
+## 0..3, see SLALOM_STYLE_NAMES / DOWNHILL_STYLE_NAMES.
+var course_style := 1
 ## Set from the date and time at launch (launch_seed).
 var ride_seed := 2026
 var slope: int = Slope.STEEP
 var trees: int = Trees.FOREST
+## Which built-in tree grows on the mountain (TREE_STYLE_NAMES).
+var tree_style := 0
 var weather: int = Weather.CLEAR
-var time_of_day: int = TimeOfDay.MIDDAY
+var time_of_day: int = TimeOfDay.CLOCK
 ## Set when the scene reloads for a new run: skip the title and ride straight away.
 var ride_on_load := false
 ## True until the first mountain is ready: that wait shows the load screen (not saved).
@@ -60,15 +86,47 @@ func _ready() -> void:
 		_default_events[a] = InputMap.action_get_events(a).duplicate()
 	_make_buses()
 	load_settings()
-	# Every launch starts on a fresh seed: the date and time, MMDDHHmm (local time).
+	# Every launch starts on a fresh seed: the time, HHMMSS (local time).
 	ride_seed = launch_seed()
 	apply()
 
 
-## The seed for a fresh launch: today's month, day, hour and minute, as MMDDHHmm.
+## The seed for a fresh launch: the time now, as HHMMSS (as Marble does).
 static func launch_seed() -> int:
-	var t := Time.get_datetime_dict_from_system()
-	return int("%02d%02d%02d%02d" % [t.month, t.day, t.hour, t.minute])
+	var t := Time.get_time_dict_from_system()
+	return int(t.hour) * 10000 + int(t.minute) * 100 + int(t.second)
+
+
+## True for Slalom and the Downhill race.
+func is_race() -> bool:
+	return play_mode != PlayMode.FREESTYLE
+
+
+## The name of the current course style for the current play mode.
+func style_name(intStyle := -1) -> String:
+	var arrNames: Array = DOWNHILL_STYLE_NAMES if play_mode == PlayMode.DOWNHILL else SLALOM_STYLE_NAMES
+	return arrNames[clampi(course_style if intStyle < 0 else intStyle, 0, 3)]
+
+
+## Best times, kept between sessions: user://records.cfg, one per mountain, mode, length and
+## style. Returns -1 when there is none yet.
+func best_time(strKey: String) -> float:
+	var cf := ConfigFile.new()
+	if cf.load(RECORDS_PATH) != OK:
+		return -1.0
+	return float(cf.get_value("best", strKey, -1.0))
+
+
+## Saves a time if it beats the best (true when it does).
+func record_time(strKey: String, fltSeconds: float) -> bool:
+	var cf := ConfigFile.new()
+	cf.load(RECORDS_PATH)
+	var fltBest := float(cf.get_value("best", strKey, -1.0))
+	if fltBest >= 0.0 and fltBest <= fltSeconds:
+		return false
+	cf.set_value("best", strKey, fltSeconds)
+	cf.save(RECORDS_PATH)
+	return true
 
 
 ## Terrain detail for the detail setting: [view_cells, cell_resolution, tree_grid].
@@ -100,7 +158,12 @@ func save_settings() -> void:
 	cf.set_value("ride", "slope", slope)
 	cf.set_value("ride", "trees", trees)
 	cf.set_value("ride", "weather", weather)
-	cf.set_value("ride", "time_of_day", time_of_day)
+	cf.set_value("ride", "tree_style", tree_style)
+	cf.set_value("ride", "play_mode", play_mode)
+	cf.set_value("ride", "course_length", course_length)
+	cf.set_value("ride", "course_style", course_style)
+	# A new key: the old one counted from Morning (before Match my clock came first).
+	cf.set_value("ride", "time_choice", time_of_day)
 	for a in ACTIONS:
 		cf.set_value("controls", a, InputMap.action_get_events(a))
 	cf.save(PATH)
@@ -118,7 +181,11 @@ func load_settings() -> void:
 	slope = clampi(int(cf.get_value("ride", "slope", slope)), 0, SLOPE_NAMES.size() - 1)
 	trees = clampi(int(cf.get_value("ride", "trees", trees)), 0, TREES_NAMES.size() - 1)
 	weather = clampi(int(cf.get_value("ride", "weather", weather)), 0, WEATHER_NAMES.size() - 1)
-	time_of_day = clampi(int(cf.get_value("ride", "time_of_day", time_of_day)), 0, TIME_NAMES.size() - 1)
+	tree_style = clampi(int(cf.get_value("ride", "tree_style", tree_style)), 0, TREE_STYLE_NAMES.size() - 1)
+	play_mode = clampi(int(cf.get_value("ride", "play_mode", play_mode)), 0, PLAY_NAMES.size() - 1)
+	course_length = clampi(int(cf.get_value("ride", "course_length", course_length)), 0, LENGTH_NAMES.size() - 1)
+	course_style = clampi(int(cf.get_value("ride", "course_style", course_style)), 0, 3)
+	time_of_day = clampi(int(cf.get_value("ride", "time_choice", time_of_day)), 0, TIME_NAMES.size() - 1)
 	for a in ACTIONS:
 		var events = cf.get_value("controls", a, null) if cf.has_section_key("controls", a) else null
 		if events is Array and not events.is_empty():

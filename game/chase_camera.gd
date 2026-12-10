@@ -4,10 +4,12 @@ extends Camera3D
 ## head height, looks a little ahead, widens with speed and rolls with the lean (eased in
 ## and out). With no road to follow, "behind" is back along the way the rider is going.
 ##
-## Four styles, cycled with C: CLOSE stays low and right behind; WIDE pulls back, rises and
+## Five styles, cycled with C: CLOSE stays low and right behind; WIDE pulls back, rises and
 ## swings to the outside of tight turns so you see the turn open up; VERY_CLOSE sits just
 ## behind the rider's shoulders, lower, with a fixed field of view; TIGHT rides low and right
-## on the rider's heels, looking past them down the mountain (a little wider in tight turns).
+## on the rider's heels, looking past them down the mountain (a little wider in tight turns);
+## FAR hangs well back and high up, looking down the slope over the rider, so you can read
+## the trees, flags and turns coming up.
 ##
 ## The camera is carried along with the rider's movement before it is smoothed, so it keeps
 ## the same distance at any speed (the smoothing only softens the bumps and turns).
@@ -17,7 +19,7 @@ extends Camera3D
 ## mountain builds it waits up in the sky, looking at the clouds (`sky_wait`), so no
 ## half-built ground shows.
 
-enum Style { CLOSE, WIDE, VERY_CLOSE, TIGHT }
+enum Style { CLOSE, WIDE, VERY_CLOSE, TIGHT, FAR }
 
 @export var distance := 5.2
 @export var height := 1.45
@@ -33,6 +35,10 @@ enum Style { CLOSE, WIDE, VERY_CLOSE, TIGHT }
 @export var tight_distance := 1.9
 @export var tight_height := 1.3
 @export var tight_fov := 74.0
+@export var far_distance := 13.0
+@export var far_height := 6.5
+@export var far_look_ahead := 22.0
+@export var far_fov := 62.0
 var rider: Snowboarder
 var look_yaw := 0.0
 var look_pitch := 0.0
@@ -75,11 +81,12 @@ func follow(delta: float) -> void:
 	_tight_side = lerpf(_tight_side, signf(rider.fltTurnRate), 1.0 - exp(-delta * 1.5))
 	var close_in := style == Style.VERY_CLOSE
 	var heels := style == Style.TIGHT
-	var dist := (very_close_distance if close_in else (tight_distance if heels else distance)) + 3.5 * _tight
-	var h := very_close_height if close_in else (tight_height if heels else height)
+	var far := style == Style.FAR
+	var dist := (very_close_distance if close_in else (tight_distance if heels else (far_distance if far else distance))) + 3.5 * _tight
+	var h := very_close_height if close_in else (tight_height if heels else (far_height if far else height))
 	var pos := rider.global_position
 	var want := pos - _travel * dist + side * (_tight_side * 2.5 * _tight) + Vector3(0, h + 2.2 * _tight, 0)
-	var ahead_d := (look_ahead * 0.8 if close_in else (look_ahead * 2.2 if heels else look_ahead)) + 6.0 * _tight
+	var ahead_d := (look_ahead * 0.8 if close_in else (look_ahead * 2.2 if heels else (far_look_ahead if far else look_ahead))) + 6.0 * _tight
 	var ahead := pos + _travel * ahead_d
 	ahead.y = terrain.get_height(ahead.x, ahead.z)
 	var look := pos.lerp(ahead, 0.5 if close_in else 0.55) + Vector3(0, 0.9 if close_in else 0.75, 0)
@@ -122,6 +129,8 @@ func follow(delta: float) -> void:
 	rotate_object_local(Vector3.FORWARD, -_roll)
 	var t := clampf((rider.fltSpeed - 6.0) / 14.0, 0.0, 1.0)
 	var fov_target := very_close_fov if close_in else base_fov + speed_fov * t + 6.0 * _tight
+	if far:
+		fov_target = far_fov + speed_fov * 0.5 * t
 	if heels:
 		fov_target = tight_fov + speed_fov * 0.5 * t + 6.0 * _tight
 	fov = lerpf(fov, fov_target, 1.0 - exp(-delta * 2.0))
