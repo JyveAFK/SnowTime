@@ -1,0 +1,83 @@
+# SnowTime: handoff notes (10 Dec 2026, first version)
+
+For whoever continues this project (person or AI). Read with `README.md`, which says what
+everything does. These notes are the reasons and the checks.
+
+## Goal (from the owner)
+
+- A Godot game: a snowboard down a never-ending mountain, saved in JyveAFK/SnowTime.
+- Terrain from JyveAFK/DownhillTerrain, with a snowy-mountain look added **in that repo** as
+  an option (snow, rock, snow-laden trees, ice instead of pools). Clouds from there too.
+- From JyveAFK/downhillsurf: the title screen, the options, the rider and board models (the
+  board made into a snowboard) and the chase camera. Its controller follows a road, so a new
+  free-roaming controller, keeping: the lean as a spring with steering pull from the lean
+  angle; braking that lets you carve tighter; push and tuck; the drift and slide model
+  (Downhill Surf's ice settings suit snow); drag and top speed.
+
+## Choices made here (not the owner's; ask if they should change)
+
+- **Title screen in the game scene.** Downhill Surf's title was its own scene with a small
+  world. Here the title is a card over the real mountain, with the rider cruising on
+  autopilot, so Ride hands over in place with no second load. A new seed, slope or tree
+  amount reloads the scene (the terrain is built from them).
+- **Menu choices** replace Downhill Surf's (mountain, bends, path): Slope (12, 19, 27
+  degrees), Trees, Time of day (four sun positions), Weather (clear or snowing).
+- **Options trimmed** to what applies: master and wind volume, camera, detail, fullscreen,
+  controls. Touch controls, tilt steering, music, speed blur and the end camera were left
+  out (nothing in this game uses them yet).
+- **Speed dial** is Downhill Surf's 2D dial (the 3D dial needs its own camera layer), with
+  the speed, drop, distance and best air as text under it.
+- **No physics bodies.** The board rides on the terrain's heights (`get_height`, sampled as
+  the finest cells' triangles, softened over about a metre), so terrain collision is off.
+  Trees are hit by asking the terrain for the trees near the rider.
+- **Sound:** Downhill Surf's wind and drift hiss (the hiss now follows carving, braking and
+  drifting). Surf and gulls are in the file but off. No music yet.
+- **Fall line wander** 18 degrees, so the run winds. Hills get taller on steeper slopes.
+- **Code style:** new files (`snowboarder.gd`, `main.gd`, `hud.gd`) use the owner's
+  prefixed camelCase. Files copied from Downhill Surf keep their own snake_case; the
+  DownhillTerrain addon is unchanged apart from the snowy option (made in that repo first).
+- **FXAA, not MSAA**, because the clouds lose the depth buffer with MSAA on Forward+ (see
+  DownhillTerrain's notes).
+
+## How the ride works (the key maths)
+
+- Per step (120 a second): gravity along the ground (g minus its part along the normal);
+  drag k v² (half when tucked) plus 0.6 (v - 0.8 top)² past 80% of top speed; snow
+  friction μ g n.y; brake (power + 0.9 × downhill pull) × input, so the brake can hold you on
+  the steep.
+- Lean spring: lean_vel += (w² (target - lean) - 2 w lean_vel) dt, w = response × (1 + 0.4
+  carve). Turn rate = g tan(lean) × grip × (1 + brake_carve_steer × carve + 0.35 drift) /
+  max(speed, pivot speed), capped; below the pivot speed the input also twists the board.
+- Edge grip: the sideways part of the velocity decays by exp(-grip dt); a share
+  (`fltCarveKeep`, less when braking or drifting) of what it loses is added to the forward
+  part, so clean carves keep their speed and skids scrub it.
+- Riding backwards (switch) works: the turn and push follow the sign of the forward speed.
+- Leaving the ground: after moving, if the ground under the new spot is further below than
+  gravity could pull the board in one step (½ g n.y dt², with a little margin), it flies.
+  Landing removes the speed into the ground; more than `fltCrashImpact`, or landing more
+  than about 70 degrees off the line of travel, is a fall.
+- Trees: `DownhillTerrain.get_trees_near` repeats the finest-level tree placement, so the
+  trunks you hit are where the drawn trees stand. Trunk radius 0.035 × tree height.
+
+## Checked (Godot 4.5.1, headless and lavapipe)
+
+- 90 s autopilot run, Steep: 1.6 km, 608 m down, no frames below the ground.
+- 900 s autopilot runs at 5x (seed 12101418): 14.0 km ridden, 4.08 km down, top speed
+  115 km/h, 201 landings, longest air 5.7 s (off the far side of a rise), 5 falls (4 hard
+  landings off big drops, 1 tree), one floating-origin shift (0, -2816, -8192) with the run
+  carrying on smoothly; kept cells stayed under 25 MB.
+- Found and fixed: the autopilot leaned in the air, spun, and landed sideways over and over.
+  It now holds still in the air.
+- Screenshots on lavapipe (Forward+, clouds on): title and riding, in `docs/`. Loading takes
+  about 5 minutes on software rendering (12 s headless on 4 cores).
+
+## Known, not done
+
+- The terrain's rises drop away very steeply on their far side (it was made for flying over,
+  not riding), so at speed you can get very big air. Fun, but a snow-specific setting (a
+  gentler `rise_drop_share`, lower `rise_height`) may suit better.
+- Rock faces are ridden like snow. They could grip less, or throw you.
+- The autopilot is simple (fall line, S turns, swings away from trees ahead): it still hits
+  the odd tree and goes off big drops.
+- No touch controls yet (Downhill Surf's HUD has them, ready to bring over).
+- No music, no ride stats card (Downhill Surf has both).
