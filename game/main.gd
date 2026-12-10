@@ -12,12 +12,17 @@ extends Node3D
 ## slope or trees) reloads the scene and starts riding at once.
 ##
 ## Command line (after --): --autoplay (ride on autopilot, no title), --seconds=N (quit after
-## N seconds of riding, printing the run), --fast=N (time scale), --seed=N, --slope=0..2,
+## N seconds of riding, printing the run), --fast=N (time scale), --seed=N, --slope=0..3 (3 = custom),
 ## --shots=DIR (a shot of the title, then screenshots every few seconds of riding on
 ## autopilot, with --shot-every=S; needs a display), --noclouds.
 
 enum State { LOADING, TITLE, RIDING, MENU }
 
+## The terrain settings every run starts from (DownhillTerrainSettings: slope, the valley's
+## wander, ledges, rises, hills, frozen pools, snow). Edit game/mountain.tres in the
+## inspector. The title screen's Slope and Trees then set the tilt and the trees on a copy
+## (each has a "Custom" choice that keeps this file's values), and its Mountain sets the seed.
+@export var resMountain: DownhillTerrainSettings
 ## How far ahead of the rider the terrain's focus runs, in seconds of travel (capped).
 @export var fltFocusSeconds := 2.5
 @export var fltFocusMax := 70.0
@@ -64,7 +69,7 @@ func _ready() -> void:
 		elif strArg.begins_with("--seed="):
 			GameSettings.ride_seed = int(strArg.trim_prefix("--seed="))
 		elif strArg.begins_with("--slope="):
-			GameSettings.slope = clampi(int(strArg.trim_prefix("--slope=")), 0, 2)
+			GameSettings.slope = clampi(int(strArg.trim_prefix("--slope=")), 0, GameSettings.SLOPE_NAMES.size() - 1)
 		elif strArg.begins_with("--shots="):
 			_strShotsDir = strArg.trim_prefix("--shots=")
 			DirAccess.make_dir_recursive_absolute(_strShotsDir)
@@ -96,17 +101,17 @@ func _ready() -> void:
 
 ## Terrain, clouds, haze, rider and camera, from the choices in GameSettings.
 func _build_world() -> void:
-	var resSettings := DownhillTerrainSettings.new()
+	if resMountain == null:
+		resMountain = load("res://game/mountain.tres")
+	var resSettings := resMountain.duplicate(true) as DownhillTerrainSettings
 	resSettings.ensure_defaults()
 	resSettings.seed = GameSettings.ride_seed
-	resSettings.tilt_degrees = GameSettings.SLOPE_DEGREES[GameSettings.slope]
-	resSettings.forest_amount = GameSettings.TREES_AMOUNT[GameSettings.trees]
-	resSettings.snowy = true
-	resSettings.freeze_pools = true
-	# The fall line winds about, like a long valley, so the run isn't one straight line.
-	resSettings.wander_degrees = 18.0
-	# Steeper mountains need taller hills to still have hills (see DownhillTerrain's README).
-	resSettings.detail_height = lerpf(420.0, 620.0, clampf((resSettings.tilt_degrees - 12.0) / 15.0, 0.0, 1.0))
+	if GameSettings.slope != GameSettings.Slope.CUSTOM:
+		resSettings.tilt_degrees = GameSettings.SLOPE_DEGREES[GameSettings.slope]
+		# Steeper mountains need taller hills to still have hills (see DownhillTerrain's README).
+		resSettings.detail_height = lerpf(420.0, 620.0, clampf((resSettings.tilt_degrees - 12.0) / 15.0, 0.0, 1.0))
+	if GameSettings.trees != GameSettings.Trees.CUSTOM:
+		resSettings.forest_amount = GameSettings.TREES_AMOUNT[GameSettings.trees]
 	_dicBuilt = {"seed": GameSettings.ride_seed, "slope": GameSettings.slope, "trees": GameSettings.trees}
 
 	_nodFocus = Node3D.new()
@@ -158,8 +163,8 @@ func _build_world() -> void:
 	nodCamera.style = GameSettings.camera_style as ChaseCamera.Style
 	if nodClouds != null:
 		nodClouds.nodCamera = nodCamera
-	print("[SnowTime] mountain %d: %s slope (%.0f degrees), %s, %s detail" % [
-		GameSettings.ride_seed, GameSettings.SLOPE_NAMES[GameSettings.slope], resSettings.tilt_degrees,
+	print("[SnowTime] mountain %d: %s slope (%.0f degrees, valley wander %.0f degrees), %s trees, %s detail" % [
+		GameSettings.ride_seed, GameSettings.SLOPE_NAMES[GameSettings.slope], resSettings.tilt_degrees, resSettings.wander_degrees,
 		GameSettings.TREES_NAMES[GameSettings.trees], GameSettings.DETAIL_NAMES[GameSettings.detail]])
 
 

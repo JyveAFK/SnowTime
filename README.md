@@ -77,9 +77,30 @@ near zero every 8 km sideways or 4 km down; the rider is in its shift group, and
 is told (`ChaseCamera.shift`). The fall line wanders (18 degrees), so the run winds like a
 long valley.
 
+### Shaping the mountain yourself (`game/mountain.tres`)
+
+Every run starts from `game/mountain.tres`, a `DownhillTerrainSettings` resource (also set
+as `resMountain` on the Main node). Open it in the inspector to change anything about the
+mountain:
+
+- **Slope:** `tilt_degrees` (how steep the fall line is) and `downhill_heading`.
+- **The valley:** `wander_degrees` (how far the fall line swings from side to side, so the
+  run winds like a long valley; 0 = dead straight) and `wander_scale` (metres between the
+  swings: bigger = longer, gentler bends).
+- **Ledges, Rises, Hills, Pools, Ground:** shelves and drops, the climbs that fall away on
+  their far side (`rise_height`, `rise_drop_share` set how big the jumps get), hill height
+  and roughness, frozen pools, tree cover.
+- **Snow:** `snowy`, `freeze_pools`, `snow_rock_steepness`.
+
+DownhillTerrain's README describes each setting. On the title screen, **Slope** and
+**Trees** each have a **Custom** choice that keeps this file's values; the other choices set
+`tilt_degrees` (with `detail_height`) and `forest_amount` on top of it. The seed always comes
+from the Mountain box. `tools/build_mountain.gd` writes the file afresh with SnowTime's
+defaults.
+
 Title screen choices: **Mountain** (the seed; each launch starts on the date and time),
-**Slope** (Gentle 12°, Steep 19°, Extreme 27°: steeper mountains get taller hills too),
-**Trees** (sparse, forest, dense), **Time of day** and **Weather** (snowing: falling snow,
+**Slope** (Gentle 12°, Steep 19°, Extreme 27°: steeper mountains get taller hills too;
+Custom keeps `mountain.tres`), **Trees** (sparse, forest, dense, custom), **Time of day** and **Weather** (snowing: falling snow,
 paler sky, thicker haze). Time and weather change live; a different mountain, slope or
 trees reloads the scene and rides straight away.
 
@@ -106,9 +127,12 @@ they could not see the scene's depth in testing, so the project uses FXAA instea
 
 - Rider: `game/rider_model.tscn` (same slots and animation names as Downhill Surf's rider,
   plus a `fall` one-shot). The placeholder stands sideways, left foot forward
-  (`stance_yaw`, `head_look`).
+  (`stance_yaw`, `head_look`). Its legs bend at the knee so the feet stay in the bindings
+  however low it crouches; the upper body bends forward at the hips.
 - Board: `game/board.tscn` (`length`, `max_deck_tilt`; a node named `Deck` tilts onto the
   edge).
 - Ride feel: the exports on `Snowboarder` (grouped: speed, lean and steering, drift and
   slide, air and crashes).
-- Terrain: the settings are made in `_build_world()` in `game/main.gd`.
+- Terrain: `game/mountain.tres` (see *Shaping the mountain yourself*).
+- Poses: `tools/pose_shots.gd` renders the rider on the board stood, tucked, braking,
+  leaning and pushing, side-on and from behind (needs a display).

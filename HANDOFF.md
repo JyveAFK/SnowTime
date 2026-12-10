@@ -71,6 +71,17 @@ everything does. These notes are the reasons and the checks.
 - Screenshots on lavapipe (Forward+, clouds on): title and riding, in `docs/`. Loading takes
   about 5 minutes on software rendering (12 s headless on 4 cores).
 
+## Follow-up (10 Dec, owner's feedback)
+
+- The slide and jumps feel right (owner).
+- Feet came off the board when tucked or leaning forward: the placeholder dropped and pitched
+  its whole body, legs included, about the feet. Now the legs are two bones (thigh, shin) with
+  a knee solved so the foot stays under the hip: hip bend = acos((0.9 - crouch) / 0.9), knee
+  = -2x that, ankle = +x that so the boot stays flat. The torso bends at the hips.
+  `tools/pose_shots.gd` checks it.
+- The owner wants to set the slope and valley values by hand: the terrain settings moved from
+  code into `game/mountain.tres` (`resMountain` on Main), with Custom choices on the title.
+
 ## Known, not done
 
 - The terrain's rises drop away very steeply on their far side (it was made for flying over,

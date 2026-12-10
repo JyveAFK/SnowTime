@@ -6,17 +6,18 @@ extends Node
 
 signal changed
 
-enum Slope { GENTLE, STEEP, EXTREME }
-enum Trees { SPARSE, FOREST, DENSE }
+enum Slope { GENTLE, STEEP, EXTREME, CUSTOM }
+enum Trees { SPARSE, FOREST, DENSE, CUSTOM }
 enum Weather { CLEAR, SNOWING }
 enum TimeOfDay { MORNING, MIDDAY, AFTERNOON, SUNSET }
 enum Detail { LOW, MEDIUM, HIGH }
 
-const SLOPE_NAMES := ["Gentle", "Steep", "Extreme"]
-## The mountain's tilt for each, in degrees (DownhillTerrainSettings.tilt_degrees).
+const SLOPE_NAMES := ["Gentle", "Steep", "Extreme", "Custom"]
+## The mountain's tilt for each, in degrees (DownhillTerrainSettings.tilt_degrees). Custom
+## keeps the tilt (and hills) set in game/mountain.tres.
 const SLOPE_DEGREES := [12.0, 19.0, 27.0]
-const TREES_NAMES := ["Sparse", "Forest", "Dense forest"]
-## DownhillTerrainSettings.forest_amount for each.
+const TREES_NAMES := ["Sparse", "Forest", "Dense forest", "Custom"]
+## DownhillTerrainSettings.forest_amount for each (Custom keeps game/mountain.tres's).
 const TREES_AMOUNT := [0.25, 0.45, 0.62]
 const WEATHER_NAMES := ["Clear", "Snowing"]
 const TIME_NAMES := ["Morning", "Midday", "Afternoon", "Sunset"]
