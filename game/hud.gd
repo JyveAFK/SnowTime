@@ -108,8 +108,9 @@ func _build_title() -> void:
 	hbxSeed.add_child(_nodSeedBox)
 	hbxSeed.add_child(Ui.button("Random", func() -> void: _nodSeedBox.value = randi() % 100000))
 	vbx.add_child(Ui.row("Mountain", hbxSeed, 150.0))
-	vbx.add_child(Ui.row("Slope", Ui.options(["Gentle: long cruising runs", "Steep: proper speed", "Extreme: hold on", "Custom: as set in mountain.tres"], GameSettings.slope, func(intI: int) -> void: GameSettings.slope = intI), 150.0))
-	vbx.add_child(Ui.row("Trees", Ui.options(["Sparse: open snowfields", "Forest: tree runs", "Dense forest: weave through", "Custom: as set in mountain.tres"], GameSettings.trees, func(intI: int) -> void: GameSettings.trees = intI), 150.0))
+	vbx.add_child(Ui.row("Slope", Ui.options(["Gentle: long cruising runs", "Steep: proper speed", "Extreme: hold on", "Stylised: as set in mountain.tres"], GameSettings.slope, func(intI: int) -> void: GameSettings.slope = intI), 150.0))
+	vbx.add_child(Ui.row("Trees", Ui.options(["Sparse: open snowfields", "Forest: tree runs", "Dense forest: weave through", "Stylised: as set in mountain.tres"], GameSettings.trees, func(intI: int) -> void: GameSettings.trees = intI), 150.0))
+	vbx.add_child(Ui.row("Tree style", Ui.options(GameSettings.TREE_STYLE_NAMES, GameSettings.tree_style, func(intI: int) -> void: GameSettings.tree_style = intI), 150.0))
 	vbx.add_child(Ui.row("Time of day", Ui.options(GameSettings.TIME_NAMES, GameSettings.time_of_day, func(intI: int) -> void:
 		GameSettings.time_of_day = intI
 		GameSettings.changed.emit()), 150.0))

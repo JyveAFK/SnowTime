@@ -21,11 +21,14 @@ enum State { LOADING, TITLE, RIDING, MENU }
 ## The terrain settings every run starts from (DownhillTerrainSettings: slope, the valley's
 ## wander, ledges, rises, hills, frozen pools, snow). Edit game/mountain.tres in the
 ## inspector. The title screen's Slope and Trees then set the tilt and the trees on a copy
-## (each has a "Custom" choice that keeps this file's values), and its Mountain sets the seed.
+## (each has a "Stylised" choice that keeps this file's values), and its Mountain sets the seed.
 @export var resMountain: DownhillTerrainSettings
 ## The title screen draws only the nearest big cells (a quick start), in thick haze, with
 ## the camera close in; Ride widens the view to the Detail setting.
 @export var intTitleViewCells := 1
+## On the title only the ground within this many metres of the rider gets fine cells (the
+## rest stays coarse, hidden in the haze), so it is ready quickly.
+@export var fltTitleViewRadius := 500.0
 @export var fltTitleFog := 0.0022
 @export_group("Your own models")
 ## Your own rider and board, instead of the built-in ones: drop an imported model (a .glb,
@@ -81,6 +84,7 @@ var _bolLoadShot := false
 var _intViewCells := 5
 var _fltFogNow := -1.0
 var _fltFogTarget := 0.00005
+var _fltClockCheck := 0.0
 
 
 func _ready() -> void:
@@ -134,13 +138,13 @@ func _build_world() -> void:
 	var resSettings := resMountain.duplicate(true) as DownhillTerrainSettings
 	resSettings.ensure_defaults()
 	resSettings.seed = GameSettings.ride_seed
-	if GameSettings.slope != GameSettings.Slope.CUSTOM:
+	if GameSettings.slope != GameSettings.Slope.STYLISED:
 		resSettings.tilt_degrees = GameSettings.SLOPE_DEGREES[GameSettings.slope]
 		# Steeper mountains need taller hills to still have hills (see DownhillTerrain's README).
 		resSettings.detail_height = lerpf(420.0, 620.0, clampf((resSettings.tilt_degrees - 12.0) / 15.0, 0.0, 1.0))
-	if GameSettings.trees != GameSettings.Trees.CUSTOM:
+	if GameSettings.trees != GameSettings.Trees.STYLISED:
 		resSettings.forest_amount = GameSettings.TREES_AMOUNT[GameSettings.trees]
-	_dicBuilt = {"seed": GameSettings.ride_seed, "slope": GameSettings.slope, "trees": GameSettings.trees}
+	_dicBuilt = {"seed": GameSettings.ride_seed, "slope": GameSettings.slope, "trees": GameSettings.trees, "tree_style": GameSettings.tree_style}
 
 	_nodFocus = Node3D.new()
 	_nodFocus.name = "TerrainFocus"
@@ -158,9 +162,12 @@ func _build_world() -> void:
 	var intArray: Array = GameSettings.detail_terrain()
 	_intViewCells = intArray[0]
 	# Straight into a ride: the full view now. The title: a small patch first.
-	nodTerrain.view_cells = _intViewCells if (GameSettings.ride_on_load or _bolAutoplay) else mini(intTitleViewCells, _intViewCells)
+	var bolStraightOn := GameSettings.ride_on_load or _bolAutoplay
+	nodTerrain.view_cells = _intViewCells if bolStraightOn else mini(intTitleViewCells, _intViewCells)
+	nodTerrain.view_radius = 0.0 if bolStraightOn else fltTitleViewRadius
 	nodTerrain.cell_resolution = intArray[1]
 	nodTerrain.tree_grid = intArray[2]
+	nodTerrain.tree_preset = GameSettings.tree_style as DownhillTerrain.TreePreset
 	add_child(nodTerrain)
 
 	if DisplayServer.get_name() != "headless" and not OS.get_cmdline_user_args().has("--noclouds"):
@@ -192,6 +199,10 @@ func _build_world() -> void:
 	add_child(nodRider)
 	nodRider.setup(nodTerrain)
 	nodRider.crashed.connect(func() -> void: print("[SnowTime] down in the snow: %s (%d so far)" % [nodRider.strCrashReason, nodRider.intCrashes]))
+	nodRider.moved_to_gap.connect(func() -> void:
+		print("[SnowTime] up again in a gap in the trees")
+		if nodCamera != null:
+			nodCamera.snap())
 
 	nodCamera = ChaseCamera.new()
 	nodCamera.name = "ChaseCamera"
@@ -208,28 +219,77 @@ func _build_world() -> void:
 		GameSettings.TREES_NAMES[GameSettings.trees], GameSettings.DETAIL_NAMES[GameSettings.detail]])
 
 
+## The sky for each time of day: sun elevation and azimuth (degrees from downhill), sun
+## colour and energy, sky top and horizon, and the sky's own brightness. NIGHT's "sun" is the
+## moon. CLOCK blends these by the local time (CLOCK_KEYS), as Marble's "Match my clock" does.
+const LOOKS := {
+	GameSettings.TimeOfDay.MORNING: {"elev": 14.0, "azim": 120.0, "sun": Color(1.0, 0.86, 0.7), "energy": 1.0,
+		"top": Color(0.36, 0.52, 0.8), "horizon": Color(0.86, 0.82, 0.84), "sky": 1.0},
+	GameSettings.TimeOfDay.MIDDAY: {"elev": 52.0, "azim": 150.0, "sun": Color(1.0, 0.98, 0.94), "energy": 1.15,
+		"top": Color(0.3, 0.5, 0.84), "horizon": Color(0.74, 0.82, 0.92), "sky": 1.0},
+	GameSettings.TimeOfDay.AFTERNOON: {"elev": 30.0, "azim": 210.0, "sun": Color(1.0, 0.94, 0.84), "energy": 1.2,
+		"top": Color(0.32, 0.5, 0.82), "horizon": Color(0.8, 0.84, 0.9), "sky": 1.0},
+	GameSettings.TimeOfDay.SUNSET: {"elev": 5.0, "azim": 235.0, "sun": Color(1.0, 0.62, 0.38), "energy": 0.9,
+		"top": Color(0.3, 0.36, 0.62), "horizon": Color(0.98, 0.7, 0.52), "sky": 0.9},
+	GameSettings.TimeOfDay.NIGHT: {"elev": 40.0, "azim": 190.0, "sun": Color(0.62, 0.72, 1.0), "energy": 0.32,
+		"top": Color(0.02, 0.04, 0.12), "horizon": Color(0.1, 0.14, 0.26), "sky": 0.35},
+}
+## Match my clock: [hour, look] over the day, blended in between.
+const CLOCK_KEYS := [[0.0, GameSettings.TimeOfDay.NIGHT], [5.0, GameSettings.TimeOfDay.NIGHT],
+	[7.0, GameSettings.TimeOfDay.MORNING], [10.5, GameSettings.TimeOfDay.MIDDAY], [14.0, GameSettings.TimeOfDay.MIDDAY],
+	[16.0, GameSettings.TimeOfDay.AFTERNOON], [18.0, GameSettings.TimeOfDay.SUNSET], [19.3, GameSettings.TimeOfDay.SUNSET],
+	[20.8, GameSettings.TimeOfDay.NIGHT], [24.0, GameSettings.TimeOfDay.NIGHT]]
+
+
+## The look for a time-of-day choice (for CLOCK, the blend for `fltHour`, or now).
+static func look_for(intChoice: int, fltHour := -1.0) -> Dictionary:
+	if intChoice != GameSettings.TimeOfDay.CLOCK:
+		return LOOKS.get(intChoice, LOOKS[GameSettings.TimeOfDay.MIDDAY])
+	if fltHour < 0.0:
+		var dicNow := Time.get_time_dict_from_system()
+		fltHour = float(dicNow.hour) + float(dicNow.minute) / 60.0
+	for intI in CLOCK_KEYS.size() - 1:
+		var arrA: Array = CLOCK_KEYS[intI]
+		var arrB: Array = CLOCK_KEYS[intI + 1]
+		if fltHour >= float(arrA[0]) and fltHour <= float(arrB[0]):
+			var fltF := (fltHour - float(arrA[0])) / maxf(float(arrB[0]) - float(arrA[0]), 0.001)
+			return _blend_look(LOOKS[arrA[1]], LOOKS[arrB[1]], smoothstep(0.0, 1.0, fltF))
+	return LOOKS[GameSettings.TimeOfDay.NIGHT]
+
+
+static func _blend_look(dicA: Dictionary, dicB: Dictionary, fltF: float) -> Dictionary:
+	var dicOut := {}
+	for strKey: String in dicA:
+		if dicA[strKey] is Color:
+			dicOut[strKey] = (dicA[strKey] as Color).lerp(dicB[strKey], fltF)
+		elif strKey == "azim":
+			dicOut[strKey] = rad_to_deg(lerp_angle(deg_to_rad(dicA[strKey]), deg_to_rad(dicB[strKey]), fltF))
+		else:
+			dicOut[strKey] = lerpf(dicA[strKey], dicB[strKey], fltF)
+	return dicOut
+
+
 ## Time of day and weather (live), and the camera style.
 func _apply_look() -> void:
-	# Sun: [elevation, azimuth from downhill, colour, energy]; the sky: [top, horizon].
-	var arrSun: Array = [
-		[14.0, 120.0, Color(1.0, 0.86, 0.7), 1.0, Color(0.36, 0.52, 0.8), Color(0.86, 0.82, 0.84)],
-		[52.0, 150.0, Color(1.0, 0.98, 0.94), 1.15, Color(0.3, 0.5, 0.84), Color(0.74, 0.82, 0.92)],
-		[30.0, 210.0, Color(1.0, 0.94, 0.84), 1.2, Color(0.32, 0.5, 0.82), Color(0.8, 0.84, 0.9)],
-		[5.0, 235.0, Color(1.0, 0.62, 0.38), 0.9, Color(0.3, 0.36, 0.62), Color(0.98, 0.7, 0.52)],
-	][GameSettings.time_of_day]
-	_nodSun.rotation_degrees = Vector3(-arrSun[0], arrSun[1], 0.0)
-	_nodSun.light_color = arrSun[2]
-	_nodSun.light_energy = arrSun[3]
+	var dicLook := look_for(GameSettings.time_of_day)
+	_nodSun.rotation_degrees = Vector3(-float(dicLook.elev), float(dicLook.azim), 0.0)
+	_nodSun.light_color = dicLook.sun
+	_nodSun.light_energy = dicLook.energy
 	var resSky := _nodWorld.environment.sky.sky_material as ProceduralSkyMaterial
 	var bolSnowing := GameSettings.weather == GameSettings.Weather.SNOWING
-	var colTop: Color = arrSun[4]
-	var colHorizon: Color = arrSun[5]
+	var colTop: Color = dicLook.top
+	var colHorizon: Color = dicLook.horizon
 	if bolSnowing:
-		colTop = colTop.lerp(Color(0.7, 0.74, 0.8), 0.6)
-		colHorizon = colHorizon.lerp(Color(0.85, 0.87, 0.9), 0.6)
+		# Overcast: greyer, by the same share whatever the light (so night stays dark).
+		var fltGrey := colHorizon.get_luminance()
+		colTop = colTop.lerp(Color(fltGrey, fltGrey * 1.03, fltGrey * 1.08), 0.6)
+		colHorizon = colHorizon.lerp(Color(fltGrey, fltGrey * 1.02, fltGrey * 1.05) * 1.1, 0.6)
 		_nodSun.light_energy *= 0.55
 	resSky.sky_top_color = colTop
 	resSky.sky_horizon_color = colHorizon
+	resSky.ground_horizon_color = colHorizon
+	resSky.energy_multiplier = dicLook.sky
+	_nodWorld.environment.ambient_light_energy = lerpf(0.35, 1.0, clampf(float(dicLook.sky), 0.0, 1.0))
 	if nodAtmosphere != null:
 		_fltFogTarget = 0.00035 if bolSnowing else 0.00005
 	_set_snowfall(900 if bolSnowing else 0)
@@ -306,7 +366,7 @@ func _start() -> void:
 
 func _on_ride_pressed() -> void:
 	GameSettings.save_settings()
-	if GameSettings.ride_seed != _dicBuilt.seed or GameSettings.slope != _dicBuilt.slope or GameSettings.trees != _dicBuilt.trees:
+	if GameSettings.ride_seed != _dicBuilt.seed or GameSettings.slope != _dicBuilt.slope or GameSettings.trees != _dicBuilt.trees or GameSettings.tree_style != _dicBuilt.tree_style:
 		_reload(true)
 		return
 	_begin_ride()
@@ -317,7 +377,8 @@ func _begin_ride() -> void:
 	nodRider.bolAutopilot = _bolAutoplay
 	nodRider.fltAutoSpeed = 16.0
 	nodRider.reset_stats()
-	if nodTerrain.view_cells != _intViewCells:
+	if nodTerrain.view_cells != _intViewCells or nodTerrain.view_radius > 0.0:
+		nodTerrain.view_radius = 0.0
 		nodTerrain.set_view_cells(_intViewCells) # the whole mountain now
 	nodHud.show_title(false)
 	nodHud.show_riding(true)
@@ -401,6 +462,12 @@ func _stick_curve(fltValue: float) -> float:
 
 func _process(fltDelta: float) -> void:
 	_update_fog(fltDelta)
+	if GameSettings.time_of_day == GameSettings.TimeOfDay.CLOCK:
+		# Match my clock: the light moves on with the time.
+		_fltClockCheck += fltDelta
+		if _fltClockCheck > 30.0:
+			_fltClockCheck = 0.0
+			_apply_look()
 	if state == State.LOADING:
 		nodCamera.sky_wait(fltDelta)
 		_fltLoadClock += fltDelta

@@ -6,22 +6,25 @@ extends Node
 
 signal changed
 
-enum Slope { GENTLE, STEEP, EXTREME, CUSTOM }
-enum Trees { SPARSE, FOREST, DENSE, CUSTOM }
+enum Slope { GENTLE, STEEP, EXTREME, STYLISED }
+enum Trees { SPARSE, FOREST, DENSE, STYLISED }
 enum Weather { CLEAR, SNOWING }
-enum TimeOfDay { MORNING, MIDDAY, AFTERNOON, SUNSET }
+## CLOCK ("Match my clock", as in Marble) blends the others by the local time.
+enum TimeOfDay { CLOCK, MORNING, MIDDAY, AFTERNOON, SUNSET, NIGHT }
 enum Detail { LOW, MEDIUM, HIGH }
 
-const SLOPE_NAMES := ["Gentle", "Steep", "Extreme", "Custom"]
-## The mountain's tilt for each, in degrees (DownhillTerrainSettings.tilt_degrees). Custom
+const SLOPE_NAMES := ["Gentle", "Steep", "Extreme", "Stylised"]
+## The mountain's tilt for each, in degrees (DownhillTerrainSettings.tilt_degrees). Stylised
 ## keeps the tilt (and hills) set in game/mountain.tres.
 const SLOPE_DEGREES := [12.0, 19.0, 27.0]
-const TREES_NAMES := ["Sparse", "Forest", "Dense forest", "Custom"]
-## DownhillTerrainSettings.forest_amount for each (Custom keeps game/mountain.tres's).
+const TREES_NAMES := ["Sparse", "Forest", "Dense forest", "Stylised"]
+## DownhillTerrainSettings.forest_amount for each (Stylised keeps game/mountain.tres's).
 const TREES_AMOUNT := [0.25, 0.45, 0.62]
 const WEATHER_NAMES := ["Clear", "Snowing"]
-const TIME_NAMES := ["Morning", "Midday", "Afternoon", "Sunset"]
-const CAMERA_NAMES := ["Close", "Wide in tight turns", "Very close", "Tight"]
+const TIME_NAMES := ["Match my clock", "Morning", "Midday", "Afternoon", "Sunset", "Night"]
+## The built-in trees (DownhillTerrain.tree_preset, in its order).
+const TREE_STYLE_NAMES := ["Conifer", "Palm", "Broadleaf", "Tall pine"]
+const CAMERA_NAMES := ["Close", "Wide in tight turns", "Very close", "Tight", "Far and high"]
 const DETAIL_NAMES := ["Low", "Medium", "High"]
 ## Actions the player can rebind, with their names on the options screen.
 const ACTIONS := {
@@ -42,8 +45,10 @@ var fullscreen := false
 var ride_seed := 2026
 var slope: int = Slope.STEEP
 var trees: int = Trees.FOREST
+## Which built-in tree grows on the mountain (TREE_STYLE_NAMES).
+var tree_style := 0
 var weather: int = Weather.CLEAR
-var time_of_day: int = TimeOfDay.MIDDAY
+var time_of_day: int = TimeOfDay.CLOCK
 ## Set when the scene reloads for a new run: skip the title and ride straight away.
 var ride_on_load := false
 ## True until the first mountain is ready: that wait shows the load screen (not saved).
@@ -60,15 +65,15 @@ func _ready() -> void:
 		_default_events[a] = InputMap.action_get_events(a).duplicate()
 	_make_buses()
 	load_settings()
-	# Every launch starts on a fresh seed: the date and time, MMDDHHmm (local time).
+	# Every launch starts on a fresh seed: the time, HHMMSS (local time).
 	ride_seed = launch_seed()
 	apply()
 
 
-## The seed for a fresh launch: today's month, day, hour and minute, as MMDDHHmm.
+## The seed for a fresh launch: the time now, as HHMMSS (as Marble does).
 static func launch_seed() -> int:
-	var t := Time.get_datetime_dict_from_system()
-	return int("%02d%02d%02d%02d" % [t.month, t.day, t.hour, t.minute])
+	var t := Time.get_time_dict_from_system()
+	return int(t.hour) * 10000 + int(t.minute) * 100 + int(t.second)
 
 
 ## Terrain detail for the detail setting: [view_cells, cell_resolution, tree_grid].
@@ -100,7 +105,9 @@ func save_settings() -> void:
 	cf.set_value("ride", "slope", slope)
 	cf.set_value("ride", "trees", trees)
 	cf.set_value("ride", "weather", weather)
-	cf.set_value("ride", "time_of_day", time_of_day)
+	cf.set_value("ride", "tree_style", tree_style)
+	# A new key: the old one counted from Morning (before Match my clock came first).
+	cf.set_value("ride", "time_choice", time_of_day)
 	for a in ACTIONS:
 		cf.set_value("controls", a, InputMap.action_get_events(a))
 	cf.save(PATH)
@@ -118,7 +125,8 @@ func load_settings() -> void:
 	slope = clampi(int(cf.get_value("ride", "slope", slope)), 0, SLOPE_NAMES.size() - 1)
 	trees = clampi(int(cf.get_value("ride", "trees", trees)), 0, TREES_NAMES.size() - 1)
 	weather = clampi(int(cf.get_value("ride", "weather", weather)), 0, WEATHER_NAMES.size() - 1)
-	time_of_day = clampi(int(cf.get_value("ride", "time_of_day", time_of_day)), 0, TIME_NAMES.size() - 1)
+	tree_style = clampi(int(cf.get_value("ride", "tree_style", tree_style)), 0, TREE_STYLE_NAMES.size() - 1)
+	time_of_day = clampi(int(cf.get_value("ride", "time_choice", time_of_day)), 0, TIME_NAMES.size() - 1)
 	for a in ACTIONS:
 		var events = cf.get_value("controls", a, null) if cf.has_section_key("controls", a) else null
 		if events is Array and not events.is_empty():

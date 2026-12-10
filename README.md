@@ -20,7 +20,7 @@ at the clouds, so no half-built ground shows.
 | Brake (and carve tighter) | S, Down, Space, pad A / right trigger |
 | Push off (slow) / tuck (fast) | W, Up, pad X |
 | Drift (hold) | Ctrl, pad LB / RB |
-| Camera: close / wide in tight turns / very close / tight | C, pad Y |
+| Camera: close / wide in tight turns / very close / tight / far and high | C, pad Y |
 | Menu | Esc, pad Start |
 | Restart / new mountain | R / N |
 | Mute / info | M / F3 |
@@ -101,16 +101,26 @@ mountain:
   `trail_wobble`. Untick `trails` for unbroken forest.
 
 DownhillTerrain's README describes each setting. On the title screen, **Slope** and
-**Trees** each have a **Custom** choice that keeps this file's values; the other choices set
+**Trees** each have a **Stylised** choice that keeps this file's values; the other choices set
 `tilt_degrees` (with `detail_height`) and `forest_amount` on top of it. The seed always comes
 from the Mountain box. `tools/build_mountain.gd` writes the file afresh with SnowTime's
 defaults.
 
-Title screen choices: **Mountain** (the seed; each launch starts on the date and time),
+Title screen choices: **Mountain** (the seed; each launch starts on the time, HHMMSS),
 **Slope** (Gentle 12°, Steep 19°, Extreme 27°: steeper mountains get taller hills too;
-Custom keeps `mountain.tres`), **Trees** (sparse, forest, dense, custom), **Time of day** and **Weather** (snowing: falling snow,
-paler sky, thicker haze). Time and weather change live; a different mountain, slope or
-trees reloads the scene and rides straight away.
+Stylised keeps `mountain.tres`), **Trees** (how many: sparse, forest, dense, stylised),
+**Tree style** (conifer, palm, broadleaf, tall pine, all with snow on them), **Time of day**
+(Match my clock, the default, follows your local time as Marble does, and moves on while
+you ride; or morning, midday, afternoon, sunset, night) and **Weather** (snowing: falling
+snow, greyer sky, thicker haze). Time and weather change live; a different mountain, slope
+or trees reloads the scene and rides straight away.
+
+The title only draws fine ground within 500 m of the rider (`fltTitleViewRadius` on Main;
+DownhillTerrain's `view_radius`), so it is ready in a few seconds.
+
+Hit a tree hard and you get up in the nearest open gap with a clear way down (a trail if
+one is near), instead of stuck in the thick of the forest (`bolGapAfterTree` and
+`fltGapSearch` on the Snowboarder). `tools/gap_test.gd` checks it.
 
 ## Options
 

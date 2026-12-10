@@ -22,6 +22,8 @@ extends Node3D
 ## the rider steps off to take in the view (W hops back on).
 
 signal crashed
+## Moved to an open gap after a crash into the trees (`bolGapAfterTree`).
+signal moved_to_gap
 signal stepped_off
 signal hopped_on
 
@@ -84,6 +86,11 @@ enum Mode { RIDE, OFF }
 @export var fltTreeCrashSpeed := 7.0
 ## Seconds stopped, with no input, before the rider steps off to take in the view.
 @export var fltStepOffAfter := 4.0
+## After hitting a tree, get up in the nearest open gap in the trees (a trail if one is
+## close), facing down a clear way, instead of where you fell (Freestyle sets this).
+@export var bolGapAfterTree := true
+## How far round the crash to look for that gap, in metres.
+@export var fltGapSearch := 60.0
 ## Metres from the rider to the middle of a tree trunk that counts as a hit (plus the trunk).
 @export var fltRiderRadius := 0.35
 
@@ -138,6 +145,7 @@ var _vc3ShownUp := Vector3.UP
 var _fltLeanVel := 0.0
 var _fltPushPhase := 0.0
 var _bolPushWas := false
+var _bolTreeCrash := false
 var _fltStill := 0.0
 var _fltStepAccum := 0.0
 var _fltStartY := 0.0
@@ -465,6 +473,7 @@ func _trees() -> void:
 		var fltInto := -vc3Velocity.dot(vc3Away)
 		if fltInto > fltTreeCrashSpeed:
 			_crash("hit a tree at %.0f km/h" % (fltInto * 3.6))
+			_bolTreeCrash = true
 			return
 		if fltInto > 0.0:
 			vc3Velocity += vc3Away * fltInto * 1.3 # a glancing knock off the trunk
@@ -504,13 +513,66 @@ func _off(fltDt: float) -> void:
 		# Up again: face downhill-ish (the nearer way round) and push off.
 		mode = Mode.RIDE
 		bolCrashed = false
+		var bolMoved := false
+		if _bolTreeCrash and bolGapAfterTree:
+			bolMoved = _move_to_gap()
+		_bolTreeCrash = false
 		var vc3Down := nodTerrain.get_downhill_direction(global_position.x, global_position.z)
 		var fltDownHeading := atan2(-vc3Down.x, -vc3Down.z)
-		fltHeading = lerp_angle(fltHeading, fltDownHeading, 0.6)
+		fltHeading = fltDownHeading if bolMoved else lerp_angle(fltHeading, fltDownHeading, 0.6)
 		vc3Velocity = _nose() * 2.5
 		bolPushing = true
 		_fltPushPhase = 0.0
 		hopped_on.emit()
+
+
+## Finds the nearest open spot round the rider with a clear way down: no trees within a few
+## metres, none on the next stretch downhill, a trail preferred. Moves there (true) or stays.
+func _move_to_gap() -> bool:
+	var vc3Pos := global_position
+	var vc3Down := nodTerrain.get_downhill_direction(vc3Pos.x, vc3Pos.z)
+	var fltBest := INF
+	var vc3Best := vc3Pos
+	var fltRing := 4.0
+	while fltRing <= fltGapSearch:
+		var intSteps := maxi(8, int(TAU * fltRing / 4.0))
+		for intI in intSteps:
+			var fltA := TAU * float(intI) / float(intSteps)
+			var vc3Try := vc3Pos + Vector3(cos(fltA), 0.0, sin(fltA)) * fltRing
+			if not _clear_way(vc3Try, vc3Down):
+				continue
+			# Nearer is better; uphill a little worse (you lose ground); a trail much better.
+			var fltScore := fltRing - 0.3 * (vc3Try - vc3Pos).dot(vc3Down)
+			var settings := nodTerrain.settings
+			if settings.trails:
+				var vc3World := nodTerrain.to_world(vc3Try)
+				if settings.on_trail(vc3World.x, vc3World.z):
+					fltScore -= 15.0
+			if fltScore < fltBest:
+				fltBest = fltScore
+				vc3Best = vc3Try
+		if fltBest < fltRing - 10.0:
+			break # a trail spot this close won't be beaten further out
+		fltRing += 3.0
+	if fltBest == INF:
+		return false
+	global_position = Vector3(vc3Best.x, ground_height(vc3Best.x, vc3Best.z), vc3Best.z)
+	_vc3Normal = ground_normal(global_position.x, global_position.z)
+	_vc3ShownUp = _vc3Normal
+	_place()
+	moved_to_gap.emit()
+	return true
+
+
+## No trees within a few metres of a spot, nor along the first 18 m downhill of it.
+func _clear_way(vc3Spot: Vector3, vc3Down: Vector3) -> bool:
+	if not nodTerrain.get_trees_near(vc3Spot.x, vc3Spot.z, 4.0).is_empty():
+		return false
+	for fltAhead: float in [7.0, 14.0]:
+		var vc3Ahead := vc3Spot + vc3Down * fltAhead
+		if not nodTerrain.get_trees_near(vc3Ahead.x, vc3Ahead.z, 4.0).is_empty():
+			return false
+	return true
 
 
 # --- Autopilot --------------------------------------------------------------------------------
@@ -555,7 +617,9 @@ func _place() -> void:
 	if _nodLean == null:
 		return
 	# Stand on the ground's (smoothed) up, nose along the heading, turned by the slip.
-	_vc3ShownUp = _vc3ShownUp.slerp(_vc3Normal if not bolAirborne else Vector3.UP, 0.2).normalized()
+	var vc3WantUp := (_vc3Normal if not bolAirborne else Vector3.UP).normalized()
+	# (slerp's own axis is not quite unit length when the two are almost the same: just snap.)
+	_vc3ShownUp = vc3WantUp if _vc3ShownUp.dot(vc3WantUp) > 0.99995 else _vc3ShownUp.normalized().slerp(vc3WantUp, 0.2).normalized()
 	var vc3Up := _vc3ShownUp
 	var vc3Nose := Vector3(-sin(fltHeading + fltSlip * -1.0), 0.0, -cos(fltHeading + fltSlip * -1.0))
 	vc3Nose = (vc3Nose - vc3Up * vc3Nose.dot(vc3Up)).normalized()

@@ -100,6 +100,24 @@ everything does. These notes are the reasons and the checks.
   puts that inside a RiderModel or Board, so animations and edge tilt still work. Tested
   headless with a capsule rider and a box board. README has the facing and origin notes.
 
+## Second round (10 Dec evening, owner's list)
+
+- Time of day: "Match my clock" first and default, as in Marble (`world/daylight.gd` there):
+  `LOOKS` and `CLOCK_KEYS` in main.gd, blended by the hour, re-applied every 30 s. A Night
+  look was added for the clock. Saved under a new key (`time_choice`), since the order changed.
+- Launch seed: HHMMSS, as Marble.
+- Custom renamed Stylised (enums `STYLISED`).
+- Trees: the owner said they don't look like the other noise terrains. DownhillTerrain now
+  has NoisyTerrain's tree presets and impostors; the title has a Tree style choice next to the
+  amount. Snow is added to every preset.
+- Title: `view_radius` 500 m (new in DownhillTerrain). 109 cells, 2.5 s headless (was 237, 8 s).
+- Camera: a fifth style, FAR (13 m back, 6.5 m up, looks 22 m ahead).
+- Tree crashes (owner: hard to see the way in thick trees): getting up after a tree crash
+  moves you to the nearest gap with no trees within 4 m and a clear 18 m downhill, a trail
+  preferred. `tools/gap_test.gd`: 9 of 12 crashes in thick trees moved (23 m on average); the
+  rest had no gap within the search.
+- Fixed: "axis must be normalized" errors from slerp in `_place` (almost equal vectors).
+
 ## Known, not done
 
 - The terrain's rises drop away very steeply on their far side (it was made for flying over,
