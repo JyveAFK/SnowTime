@@ -100,20 +100,38 @@ mountain:
   (how much and how tightly they wind), `trail_split` (how often the pair splits),
   `trail_wobble`. Untick `trails` for unbroken forest.
 
-DownhillTerrain's README describes each setting. On the title screen, **Slope** and
-**Trees** each have a **Stylised** choice that keeps this file's values; the other choices set
-`tilt_degrees` (with `detail_height`) and `forest_amount` on top of it. The seed always comes
-from the Mountain box. `tools/build_mountain.gd` writes the file afresh with SnowTime's
-defaults.
+DownhillTerrain's README describes each setting. How much forest is `forest_amount` (in the
+Ground group). On the title screen, **Slope** has a **Stylised** choice that keeps this
+file's tilt; the other choices set `tilt_degrees` (with `detail_height`) on top of it. The
+seed always comes from the Mountain box. `tools/build_mountain.gd` writes the file afresh
+with SnowTime's defaults.
+
+### Trees (the DownhillTerrain node in `game/main.tscn`)
+
+The trees are set up in the inspector, not by the player. Select **DownhillTerrain** under
+Main. Its **Trees** group is the same as in DownhillTerrain's own demo and NoisyTerrain:
+
+- **Tree Mesh:** your own tree (about 1 unit tall, base at the origin; its materials are
+  used, and the distant cards and impostors are baked from it).
+- **Tree Preset:** the built-in tree when Tree Mesh is empty (conifer, palm, broadleaf, tall
+  pine, each with snow on top).
+- **Tree Height**, **Tree Grid** (how many tree spots per cell), **Tree Max Cell Size**,
+  **Tree Model Cell Size**, **Tree Draw**, **Bake Tree Cards**, **Tree Detail Boost**,
+  **Forest Floor Color**, **Snow Forest Floor Color**, **Tree Grow Rate**, and the **Tree
+  impostors** group.
+
+The rest of the node (view cells, cell resolution, the cache) is set there too. The
+Detail option scales that: Medium is as set in the inspector, Low draws less far with fewer
+trees, High a little more. The settings, target and view are filled in by Main, which then
+starts the node (`start_on_ready` is off).
 
 Title screen choices: **Mountain** (the seed; each launch starts on the time, HHMMSS),
 **Slope** (Gentle 12°, Steep 19°, Extreme 27°: steeper mountains get taller hills too;
-Stylised keeps `mountain.tres`), **Trees** (how many: sparse, forest, dense, stylised),
-**Tree style** (conifer, palm, broadleaf, tall pine, all with snow on them), **Time of day**
+Stylised keeps `mountain.tres`), **Time of day**
 (Match my clock, the default, follows your local time as Marble does, and moves on while
 you ride; or morning, midday, afternoon, sunset, night) and **Weather** (snowing: falling
 snow, greyer sky, thicker haze). Time and weather change live; a different mountain, slope
-or trees reloads the scene and rides straight away.
+or play mode reloads the scene and rides straight away.
 
 The title only draws fine ground within 500 m of the rider (`fltTitleViewRadius` on Main;
 DownhillTerrain's `view_radius`), so it is ready in a few seconds.
@@ -159,7 +177,7 @@ mountain is drawn and how many trees, from the next run), fullscreen, and every 
 
 `godot --path . -- --autoplay --seconds=120` rides on autopilot (down the fall line in S
 turns, swinging round trees and keeping to the trails in the forest) with no title screen, prints the run every 5 s and quits.
-Also `--fast=N` (time scale), `--seed=N`, `--slope=0..3`, `--trees=0..3`, `--tree-style=0..3`,
+Also `--fast=N` (time scale), `--seed=N`, `--slope=0..3`, `--forest=0..1` (forest_amount),
 `--time=0..5`, `--camera=0..4`, `--mode=0..2` (freestyle, slalom, downhill race),
 `--length=0..2`, `--style=0..3`, `--noclouds`, and
 `--shots=DIR --shot-every=S` (a title shot, then screenshots while riding; needs a

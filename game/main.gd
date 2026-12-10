@@ -9,10 +9,10 @@ extends Node3D
 ##
 ## The title screen is the same world: the rider cruises down on autopilot while the camera
 ## circles them. Ride hands over the controls where they are; a different mountain (seed,
-## slope or trees) reloads the scene and starts riding at once.
+## slope or play mode) reloads the scene and starts riding at once.
 ##
 ## Command line (after --): --autoplay (ride on autopilot, no title), --seconds=N (quit after
-## N seconds of riding, printing the run), --fast=N (time scale), --seed=N, --trees=0..3, --slope=0..3 (3 = stylised),
+## N seconds of riding, printing the run), --fast=N (time scale), --seed=N, --forest=0..1 (forest_amount, for tests), --slope=0..3 (3 = stylised),
 ## --tree-style=0..3, --time=0..5 (0 = match my clock), --camera=0..4, --mode=0..2 (freestyle,
 ## slalom, downhill race), --length=0..2, --style=0..3,
 ## --shots=DIR (a shot of the title, then screenshots every few seconds of riding on
@@ -21,9 +21,10 @@ extends Node3D
 enum State { LOADING, TITLE, RIDING, MENU }
 
 ## The terrain settings every run starts from (DownhillTerrainSettings: slope, the valley's
-## wander, ledges, rises, hills, frozen pools, snow). Edit game/mountain.tres in the
-## inspector. The title screen's Slope and Trees then set the tilt and the trees on a copy
-## (each has a "Stylised" choice that keeps this file's values), and its Mountain sets the seed.
+## wander, ledges, rises, hills, frozen pools, snow, how much forest: forest_amount under
+## Ground). Edit game/mountain.tres in the inspector. The title screen's Slope then sets the
+## tilt on a copy ("Stylised" keeps this file's), and its Mountain sets the seed. The trees
+## themselves (your own mesh, style, grid, height) are on the DownhillTerrain node below Main.
 @export var resMountain: DownhillTerrainSettings
 ## The title screen draws only the nearest big cells (a quick start), in thick haze, with
 ## the camera close in; Ride widens the view to the Detail setting.
@@ -89,6 +90,7 @@ var _intViewCells := 5
 var _fltFogNow := -1.0
 var _fltFogTarget := 0.00005
 var _fltClockCheck := 0.0
+var _fltForestTest := -1.0
 var _fltSinceFinish := -1.0 # Seconds since the finish line (-1: not finished).
 var _bolCardShown := false
 var _dicFinish := {}
@@ -106,8 +108,8 @@ func _ready() -> void:
 			GameSettings.ride_seed = int(strArg.trim_prefix("--seed="))
 		elif strArg.begins_with("--slope="):
 			GameSettings.slope = clampi(int(strArg.trim_prefix("--slope=")), 0, GameSettings.SLOPE_NAMES.size() - 1)
-		elif strArg.begins_with("--trees="):
-			GameSettings.trees = clampi(int(strArg.trim_prefix("--trees=")), 0, GameSettings.TREES_NAMES.size() - 1)
+		elif strArg.begins_with("--forest="):
+			_fltForestTest = float(strArg.trim_prefix("--forest="))
 		elif strArg.begins_with("--mode="):
 			GameSettings.play_mode = clampi(int(strArg.trim_prefix("--mode=")), 0, GameSettings.PLAY_NAMES.size() - 1)
 		elif strArg.begins_with("--length="):
@@ -116,8 +118,6 @@ func _ready() -> void:
 			GameSettings.course_style = clampi(int(strArg.trim_prefix("--style=")), 0, 3)
 		elif strArg.begins_with("--time="):
 			GameSettings.time_of_day = clampi(int(strArg.trim_prefix("--time=")), 0, GameSettings.TIME_NAMES.size() - 1)
-		elif strArg.begins_with("--tree-style="):
-			GameSettings.tree_style = clampi(int(strArg.trim_prefix("--tree-style=")), 0, GameSettings.TREE_STYLE_NAMES.size() - 1)
 		elif strArg.begins_with("--camera="):
 			GameSettings.camera_style = clampi(int(strArg.trim_prefix("--camera=")), 0, GameSettings.CAMERA_NAMES.size() - 1)
 		elif strArg.begins_with("--shots="):
@@ -164,8 +164,8 @@ func _build_world() -> void:
 		resSettings.tilt_degrees = GameSettings.SLOPE_DEGREES[GameSettings.slope]
 		# Steeper mountains need taller hills to still have hills (see DownhillTerrain's README).
 		resSettings.detail_height = lerpf(420.0, 620.0, clampf((resSettings.tilt_degrees - 12.0) / 15.0, 0.0, 1.0))
-	if GameSettings.trees != GameSettings.Trees.STYLISED:
-		resSettings.forest_amount = GameSettings.TREES_AMOUNT[GameSettings.trees]
+	if _fltForestTest >= 0.0:
+		resSettings.forest_amount = _fltForestTest
 	if GameSettings.is_race():
 		_set_course(resSettings)
 	_dicBuilt = _built_key()
@@ -174,25 +174,29 @@ func _build_world() -> void:
 	_nodFocus.name = "TerrainFocus"
 	add_child(_nodFocus)
 
-	nodTerrain = DownhillTerrain.new()
-	nodTerrain.name = "DownhillTerrain"
+	# The terrain node is in main.tscn, so its trees (your own tree_mesh, the built-in style,
+	# grid, heights, impostors) and the rest are set in the inspector. It waits
+	# (start_on_ready off) for the settings and focus from here.
+	nodTerrain = get_node_or_null("DownhillTerrain") as DownhillTerrain
+	if nodTerrain == null:
+		nodTerrain = DownhillTerrain.new()
+		nodTerrain.name = "DownhillTerrain"
+		nodTerrain.start_on_ready = false
+		# The board rides on the terrain's heights, not physics, so no collision is built.
+		nodTerrain.collision = false
+		# Endless descent: let go of cells soon after they fall behind.
+		nodTerrain.keep_distance_factor = 1.5
+		nodTerrain.cache_memory_mb = 60.0
+		add_child(nodTerrain)
 	nodTerrain.settings = resSettings
 	nodTerrain.target = _nodFocus
-	# The board rides on the terrain's heights, not physics, so no collision is built.
-	nodTerrain.collision = false
-	# Endless descent: let go of cells soon after they fall behind.
-	nodTerrain.keep_distance_factor = 1.5
-	nodTerrain.cache_memory_mb = 60.0
-	var intArray: Array = GameSettings.detail_terrain()
-	_intViewCells = intArray[0]
+	GameSettings.apply_detail(nodTerrain)
+	_intViewCells = nodTerrain.view_cells
 	# Straight into a ride: the full view now. The title: a small patch first.
 	var bolStraightOn := GameSettings.ride_on_load or _bolAutoplay
 	nodTerrain.view_cells = _intViewCells if bolStraightOn else mini(intTitleViewCells, _intViewCells)
 	nodTerrain.view_radius = 0.0 if bolStraightOn else fltTitleViewRadius
-	nodTerrain.cell_resolution = intArray[1]
-	nodTerrain.tree_grid = intArray[2]
-	nodTerrain.tree_preset = GameSettings.tree_style as DownhillTerrain.TreePreset
-	add_child(nodTerrain)
+	nodTerrain.start()
 
 	if DisplayServer.get_name() != "headless" and not OS.get_cmdline_user_args().has("--noclouds"):
 		nodClouds = DownhillCloudRenderer.new()
@@ -238,9 +242,9 @@ func _build_world() -> void:
 	nodCamera.style = GameSettings.camera_style as ChaseCamera.Style
 	if nodClouds != null:
 		nodClouds.nodCamera = nodCamera
-	print("[SnowTime] mountain %d: %s slope (%.0f degrees, valley wander %.0f degrees), %s trees, %s detail" % [
+	print("[SnowTime] mountain %d: %s slope (%.0f degrees, valley wander %.0f degrees), forest %.2f, %s detail" % [
 		GameSettings.ride_seed, GameSettings.SLOPE_NAMES[GameSettings.slope], resSettings.tilt_degrees, resSettings.wander_degrees,
-		GameSettings.TREES_NAMES[GameSettings.trees], GameSettings.DETAIL_NAMES[GameSettings.detail]])
+		resSettings.forest_amount, GameSettings.DETAIL_NAMES[GameSettings.detail]])
 
 
 ## The sky for each time of day: sun elevation and azimuth (degrees from downhill), sun
@@ -295,8 +299,7 @@ static func _blend_look(dicA: Dictionary, dicB: Dictionary, fltF: float) -> Dict
 
 ## What the mountain was built from: a change to any of these needs a new mountain.
 func _built_key() -> Dictionary:
-	var dicKey := {"seed": GameSettings.ride_seed, "slope": GameSettings.slope, "trees": GameSettings.trees,
-		"tree_style": GameSettings.tree_style, "mode": GameSettings.play_mode}
+	var dicKey := {"seed": GameSettings.ride_seed, "slope": GameSettings.slope, "mode": GameSettings.play_mode}
 	if GameSettings.is_race():
 		dicKey.length = GameSettings.course_length
 		dicKey.style = GameSettings.course_style
@@ -529,8 +532,8 @@ func _pause() -> void:
 	if state != State.RIDING:
 		return
 	state = State.MENU
-	nodHud.show_menu("%s · Mountain %d · %s slope · %s · %s · %s" % [GameSettings.PLAY_NAMES[_dicBuilt.mode], _dicBuilt.seed, GameSettings.SLOPE_NAMES[_dicBuilt.slope],
-		GameSettings.TREES_NAMES[_dicBuilt.trees], GameSettings.TIME_NAMES[GameSettings.time_of_day], GameSettings.WEATHER_NAMES[GameSettings.weather]])
+	nodHud.show_menu("%s · Mountain %d · %s slope · %s · %s" % [GameSettings.PLAY_NAMES[_dicBuilt.mode], _dicBuilt.seed, GameSettings.SLOPE_NAMES[_dicBuilt.slope],
+		GameSettings.TIME_NAMES[GameSettings.time_of_day], GameSettings.WEATHER_NAMES[GameSettings.weather]])
 
 
 func _resume() -> void:

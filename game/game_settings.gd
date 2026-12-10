@@ -1,13 +1,12 @@
 extends Node
 ## Settings that last between sessions (volumes, controls, camera, look), saved to
-## user://settings.cfg, and the choices for the next run (seed, slope, trees, time of day,
+## user://settings.cfg, and the choices for the next run (seed, slope, time of day,
 ## weather), which the title screen sets and Main reads. Registered as the GameSettings
 ## autoload. (From Downhill Surf.)
 
 signal changed
 
 enum Slope { GENTLE, STEEP, EXTREME, STYLISED }
-enum Trees { SPARSE, FOREST, DENSE, STYLISED }
 enum Weather { CLEAR, SNOWING }
 ## CLOCK ("Match my clock", as in Marble) blends the others by the local time.
 enum TimeOfDay { CLOCK, MORNING, MIDDAY, AFTERNOON, SUNSET, NIGHT }
@@ -22,13 +21,8 @@ const SLOPE_NAMES := ["Gentle", "Steep", "Extreme", "Stylised"]
 ## The mountain's tilt for each, in degrees (DownhillTerrainSettings.tilt_degrees). Stylised
 ## keeps the tilt (and hills) set in game/mountain.tres.
 const SLOPE_DEGREES := [12.0, 19.0, 27.0]
-const TREES_NAMES := ["Sparse", "Forest", "Dense forest", "Stylised"]
-## DownhillTerrainSettings.forest_amount for each (Stylised keeps game/mountain.tres's).
-const TREES_AMOUNT := [0.25, 0.45, 0.62]
 const WEATHER_NAMES := ["Clear", "Snowing"]
 const TIME_NAMES := ["Match my clock", "Morning", "Midday", "Afternoon", "Sunset", "Night"]
-## The built-in trees (DownhillTerrain.tree_preset, in its order).
-const TREE_STYLE_NAMES := ["Conifer", "Palm", "Broadleaf", "Tall pine"]
 const CAMERA_NAMES := ["Close", "Wide in tight turns", "Very close", "Tight", "Far and high"]
 const DETAIL_NAMES := ["Low", "Medium", "High"]
 const PLAY_NAMES := ["Freestyle", "Slalom", "Downhill race"]
@@ -65,9 +59,6 @@ var course_style := 1
 ## Set from the date and time at launch (launch_seed).
 var ride_seed := 2026
 var slope: int = Slope.STEEP
-var trees: int = Trees.FOREST
-## Which built-in tree grows on the mountain (TREE_STYLE_NAMES).
-var tree_style := 0
 var weather: int = Weather.CLEAR
 var time_of_day: int = TimeOfDay.CLOCK
 ## Set when the scene reloads for a new run: skip the title and ride straight away.
@@ -129,9 +120,18 @@ func record_time(strKey: String, fltSeconds: float) -> bool:
 	return true
 
 
-## Terrain detail for the detail setting: [view_cells, cell_resolution, tree_grid].
-func detail_terrain() -> Array:
-	return [[3, 32, 20], [5, 48, 32], [6, 56, 40]][clampi(detail, 0, 2)]
+## The Detail setting against the terrain as set up in the inspector (Medium): Low draws less
+## far, coarser and with fewer trees; High a little more. Applies to a DownhillTerrain before it starts.
+func apply_detail(nodTerrain: DownhillTerrain) -> void:
+	match detail:
+		Detail.LOW:
+			nodTerrain.view_cells = maxi(nodTerrain.view_cells - 2, 2)
+			nodTerrain.cell_resolution = maxi(int(nodTerrain.cell_resolution * 2 / 3), 16)
+			nodTerrain.tree_grid = maxi(int(nodTerrain.tree_grid * 0.625), 8)
+		Detail.HIGH:
+			nodTerrain.view_cells += 1
+			nodTerrain.cell_resolution = int(nodTerrain.cell_resolution * 7 / 6)
+			nodTerrain.tree_grid = int(nodTerrain.tree_grid * 1.25)
 
 
 func apply() -> void:
@@ -156,9 +156,7 @@ func save_settings() -> void:
 	cf.set_value("view", "detail", detail)
 	cf.set_value("view", "fullscreen", fullscreen)
 	cf.set_value("ride", "slope", slope)
-	cf.set_value("ride", "trees", trees)
 	cf.set_value("ride", "weather", weather)
-	cf.set_value("ride", "tree_style", tree_style)
 	cf.set_value("ride", "play_mode", play_mode)
 	cf.set_value("ride", "course_length", course_length)
 	cf.set_value("ride", "course_style", course_style)
@@ -179,9 +177,7 @@ func load_settings() -> void:
 	detail = clampi(int(cf.get_value("view", "detail", detail)), 0, DETAIL_NAMES.size() - 1)
 	fullscreen = bool(cf.get_value("view", "fullscreen", fullscreen))
 	slope = clampi(int(cf.get_value("ride", "slope", slope)), 0, SLOPE_NAMES.size() - 1)
-	trees = clampi(int(cf.get_value("ride", "trees", trees)), 0, TREES_NAMES.size() - 1)
 	weather = clampi(int(cf.get_value("ride", "weather", weather)), 0, WEATHER_NAMES.size() - 1)
-	tree_style = clampi(int(cf.get_value("ride", "tree_style", tree_style)), 0, TREE_STYLE_NAMES.size() - 1)
 	play_mode = clampi(int(cf.get_value("ride", "play_mode", play_mode)), 0, PLAY_NAMES.size() - 1)
 	course_length = clampi(int(cf.get_value("ride", "course_length", course_length)), 0, LENGTH_NAMES.size() - 1)
 	course_style = clampi(int(cf.get_value("ride", "course_style", course_style)), 0, 3)

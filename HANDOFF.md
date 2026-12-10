@@ -137,6 +137,18 @@ everything does. These notes are the reasons and the checks.
 - Tests: autoplay slalom (600 m, seed 31) finished 17 of 21 flags with 2 tree crashes;
   downhill (1.5 km, twisty and steep) 16 of 16, no crashes.
 
+## Trees in the inspector (owner, after round 3)
+
+- Owner: no tree choices for the player; set the trees up in the inspector like the other
+  noise terrains (own tree mesh, density). The Trees and Tree style title choices are gone.
+- The DownhillTerrain node now lives in `game/main.tscn` with `start_on_ready` off (new in
+  DownhillTerrain). Main fills in settings, target and view, then calls `start()`. Its
+  inspector shows every terrain export, the Trees group included.
+- Density stays `forest_amount` in `mountain.tres`. Detail scales the node's own values
+  (`GameSettings.apply_detail`): Medium = as set.
+- `--trees` became `--forest=F` for tests. Checked: menu test, gap test, and a run with a
+  CylinderMesh as `tree_mesh` ("your tree_mesh").
+
 ## Known, not done
 
 - The terrain's rises drop away very steeply on their far side (it was made for flying over,
