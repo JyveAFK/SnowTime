@@ -76,6 +76,10 @@ var _t := 0.0
 
 # The placeholder figure.
 var _stance_node: Node3D
+var _torso: Node3D
+## The placeholder's hip height and the length of its thigh and of its shin.
+const HIP_HEIGHT := 0.9
+const LEG_SEGMENT := 0.45
 var _head: Node3D
 var _body: Node3D
 var _arm_l: Node3D
@@ -241,8 +245,9 @@ func _pose_placeholder() -> void:
 	var sway := sin(_t * 1.7) * 0.06
 	_stance_node.rotation.y = stance_yaw * stance
 	_head.rotation.y = -stance_yaw * stance * head_look
-	_leg_l.position.x = lerpf(-0.1, -0.24, stance)
+	var foot_l := lerpf(-0.1, -0.24, stance)
 	var foot_r := lerpf(0.1, 0.24, stance)
+	_leg_l.position.x = foot_l
 	var l := lean * 0.78 # back to radians for the old poses
 	if off:
 		var st := _sit_time()
@@ -251,9 +256,9 @@ func _pose_placeholder() -> void:
 		var joy := 1.0 - smoothstep(celebrate_time - 0.6, celebrate_time, off_time) if ending else 0.0
 		var hop := absf(sin(off_time / 0.45 * PI)) * 0.2 if ending and off_time < 0.9 else 0.0 # two little hops
 		_body.position = Vector3(0.0, -sit * 0.62 + hop, 0.0)
-		_body.rotation = Vector3.ZERO
-		_leg_l.rotation = Vector3(sit * 1.45 + hop * 1.2, 0.0, 0.0)
-		_leg_r.rotation = Vector3(sit * 1.35 + hop * 1.2, 0.0, 0.0)
+		_torso.rotation = Vector3.ZERO
+		_set_leg(_leg_l, sit * 1.45 + hop * 1.2, 0.0)
+		_set_leg(_leg_r, sit * 1.35 + hop * 1.2, 0.0)
 		_leg_r.position.x = foot_r
 		var rest := sin(_t * 0.8) * 0.03
 		_arm_l.rotation = Vector3(sit * 0.5, 0.0, -0.18 - sit * 0.35 + rest)
@@ -265,25 +270,37 @@ func _pose_placeholder() -> void:
 			_arm_l.rotation = _arm_l.rotation.lerp(Vector3(0.0, 0.0, -0.55), joy)
 		_hair.rotation.x = -(0.1 + sin(_t * 1.3) * 0.04)
 		return
+	# Crouching drops the hips only; the knees bend so the feet stay planted on the board
+	# (a two-bone leg: thigh and shin of LEG_SEGMENT each), and the upper body bends forward
+	# at the hips.
 	var crouch := 0.08 + brake * 0.12 + absf(l) * 0.1 + tuck * 0.28
-	_body.position = Vector3(0.0, 0.01 - crouch, 0.0)
-	_body.rotation = Vector3(-0.12 - brake * 0.25 - tuck * 0.55, 0.0, 0.0)
+	_body.position = Vector3(0.0, -crouch, 0.0)
+	_torso.rotation = Vector3(-0.12 - brake * 0.25 - tuck * 0.55, 0.0, 0.0)
 	if tuck > 0.5:
 		_arm_l.rotation = Vector3(0.9, 0.0, -0.25)
 		_arm_r.rotation = Vector3(0.9, 0.0, 0.25)
 	else:
 		_arm_l.rotation = Vector3(0.0, 0.0, -1.05 - l * 0.6 + sway)
 		_arm_r.rotation = Vector3(0.0, 0.0, 1.05 - l * 0.6 - sway)
-	# Pushing: the right foot swings back along the road and returns.
-	var kick := sin(push_phase * TAU) * 0.55 - 0.15 if push > 0.5 else 0.0
-	_leg_l.rotation = Vector3.ZERO
-	_leg_r.rotation = Vector3(-kick, 0.0, 0.0)
-	# Pushing: the back foot is out of its binding, beside the board.
-	_leg_r.position.x = 0.14 if push > 0.5 else foot_r
+	var bend := acos(clampf((HIP_HEIGHT - crouch) / (2.0 * LEG_SEGMENT), -1.0, 1.0))
+	_set_leg(_leg_l, bend, -2.0 * bend, bend)
+	if push > 0.5:
+		# Pushing: the back foot is out of its binding, beside the board, swinging along it.
+		var kick := sin(push_phase * TAU) * 0.55 - 0.15
+		_set_leg(_leg_r, bend - kick, -2.0 * bend, bend)
+		_leg_r.position.x = 0.14
+	else:
+		_set_leg(_leg_r, bend, -2.0 * bend, bend)
+		_leg_r.position.x = foot_r
 	_hair.rotation.x = -(0.25 + speed * 0.03 + sin(_t * 9.0) * 0.05)
-	# Knees bent wider apart over the bindings.
-	_leg_l.rotation.z = -0.12 * stance
-	_leg_r.rotation.z = 0.12 * stance
+
+
+## Hip turn, knee bend and ankle turn (radians, about X; + swings forward).
+func _set_leg(hip: Node3D, at_hip: float, at_knee: float, at_ankle := 0.0) -> void:
+	hip.rotation = Vector3(at_hip, 0.0, 0.0)
+	var knee := hip.get_child(0) as Node3D
+	knee.rotation = Vector3(at_knee, 0.0, 0.0)
+	(knee.get_child(0) as Node3D).rotation = Vector3(at_ankle, 0.0, 0.0)
 
 
 func _build_placeholder() -> void:
@@ -295,32 +312,44 @@ func _build_placeholder() -> void:
 	_body = Node3D.new()
 	_body.name = "Body"
 	_stance_node.add_child(_body)
+	# The upper body pivots at the hips.
+	_torso = Node3D.new()
+	_torso.name = "Torso"
+	_torso.position = Vector3(0, HIP_HEIGHT, 0)
+	_body.add_child(_torso)
 	var skin := Color(1.0, 0.84, 0.72)
 	var top := Color(0.92, 0.36, 0.22) # jacket
 	var shorts := Color(0.16, 0.22, 0.36) # snow pants
 	var shoe := Color(0.18, 0.18, 0.2) # boots
 	var glove := Color(0.12, 0.12, 0.14)
+	var seg := LEG_SEGMENT
 	for x: float in [-0.1, 0.1]:
-		# Each leg hangs from a hip pivot, so it can push and sit.
+		# Each leg: hip -> thigh -> knee -> shin -> ankle -> boot, so the knees can bend
+		# with the feet kept on the board.
 		var hip := Node3D.new()
-		hip.position = Vector3(x, 0.9, 0.0)
+		hip.position = Vector3(x, HIP_HEIGHT, 0.0)
 		_body.add_child(hip)
-		Board._part(hip, _box(Vector3(0.1, 0.08, 0.22)), shoe, shader, Vector3(0, 0.04 - 0.9, 0.02))
-		# Knees soft and bent forwards (the rider faces -Z): the thigh slopes forwards
-		# from the hip to the knee, the shin back from the knee to the foot.
-		Board._part(hip, _capsule(0.07, 0.5), shorts, shader, Vector3(0, 0.32 - 0.9, -0.005), Vector3(-0.18, 0, 0))
-		Board._part(hip, _capsule(0.08, 0.44), shorts, shader, Vector3(0, 0.68 - 0.9, 0.0), Vector3(0.25, 0, 0))
-		Board._part(hip, _box(Vector3(0.12, 0.14, 0.26)), shoe, shader, Vector3(0, 0.1 - 0.9, 0.02))
+		var knee := Node3D.new()
+		knee.position = Vector3(0, -seg, 0)
+		hip.add_child(knee)
+		var ankle := Node3D.new()
+		ankle.position = Vector3(0, -seg, 0)
+		knee.add_child(ankle)
+		Board._part(hip, _capsule(0.08, seg + 0.08), shorts, shader, Vector3(0, -seg * 0.5, 0))
+		Board._part(knee, _capsule(0.07, seg + 0.06), shorts, shader, Vector3(0, -seg * 0.5, 0))
+		Board._part(ankle, _box(Vector3(0.12, 0.14, 0.26)), shoe, shader, Vector3(0, 0.07, 0.02))
 		if x < 0.0:
 			_leg_l = hip
 		else:
 			_leg_r = hip
-	Board._part(_body, _capsule(0.19, 0.64), top, shader, Vector3(0, 1.08, 0.02), Vector3(-0.15, 0, 0))
-	Board._part(_body, _box(Vector3(0.3, 0.1, 0.2)), top.darkened(0.25), shader, Vector3(0, 0.82, 0.02)) # jacket hem
-	Board._part(_body, _box(Vector3(0.26, 0.3, 0.12)), Color(0.2, 0.55, 0.62), shader, Vector3(0, 1.12, 0.21), Vector3(-0.15, 0, 0)) # backpack
+	var t := _torso
+	var y0 := HIP_HEIGHT
+	Board._part(t, _capsule(0.19, 0.64), top, shader, Vector3(0, 1.08 - y0, 0.02), Vector3(-0.15, 0, 0))
+	Board._part(t, _box(Vector3(0.3, 0.1, 0.2)), top.darkened(0.25), shader, Vector3(0, 0.82 - y0, 0.02)) # jacket hem
+	Board._part(t, _box(Vector3(0.26, 0.3, 0.12)), Color(0.2, 0.55, 0.62), shader, Vector3(0, 1.12 - y0, 0.21), Vector3(-0.15, 0, 0)) # backpack
 	var head := Node3D.new()
-	head.position = Vector3(0, 1.5, -0.02)
-	_body.add_child(head)
+	head.position = Vector3(0, 1.5 - y0, -0.02)
+	t.add_child(head)
 	_head = head
 	Board._part(head, _sphere(0.115), skin, shader, Vector3.ZERO)
 	Board._part(head, _sphere(0.128), Color(0.95, 0.85, 0.3), shader, Vector3(0, 0.035, 0.01)) # beanie
@@ -333,8 +362,8 @@ func _build_placeholder() -> void:
 	Board._part(_hair, _box(Vector3(0.2, 0.16, 0.05)), Color(0.45, 0.28, 0.18), shader, Vector3(0, -0.08, 0.0))
 	for side: float in [-1.0, 1.0]:
 		var shoulder := Node3D.new()
-		shoulder.position = Vector3(0.17 * side, 1.3, 0.02)
-		_body.add_child(shoulder)
+		shoulder.position = Vector3(0.17 * side, 1.3 - y0, 0.02)
+		t.add_child(shoulder)
 		Board._part(shoulder, _capsule(0.065, 0.55), top, shader, Vector3(0, -0.25, 0))
 		Board._part(shoulder, _sphere(0.06), glove, shader, Vector3(0, -0.53, 0))
 		if side < 0.0:

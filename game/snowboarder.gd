@@ -151,6 +151,29 @@ var _fltWind := 0.0
 var _fltGridStep := 2.0
 
 
+@export_group("Your own models")
+## Your own rider: a scene (an imported .glb / .gltf / .blend counts) or a plain Mesh. Empty
+## = game/rider_model.tscn. Origin at the feet, standing on the board, 1 unit = 1 metre.
+## If it has an AnimationPlayer, the clip names in game/rider_model.gd are played for you.
+@export var resRiderScene: PackedScene
+@export var resRiderMesh: Mesh
+## Turn (degrees about up), scale and offset (metres) applied to your rider, to line it up:
+## a regular-stance rider stands sideways, facing +X with the left foot towards the nose (-Z),
+## so a model made facing -Z wants -90 here.
+@export var fltRiderYaw := 0.0
+@export var fltRiderScale := 1.0
+@export var vc3RiderOffset := Vector3.ZERO
+## Your own board: a scene or a plain Mesh. Empty = game/board.tscn. Origin on the snow under
+## the middle of the board, nose along -Z, 1 unit = 1 metre. Put the deck under a node named
+## "Deck" if only that should tilt onto the edge (otherwise the whole board tilts).
+@export var resBoardScene: PackedScene
+@export var resBoardMesh: Mesh
+@export var fltBoardYaw := 0.0
+@export var fltBoardScale := 1.0
+## How high the rider's feet stand above the board's origin (the deck's top).
+@export var fltDeckHeight := DECK_HEIGHT
+
+
 func setup(nodTerrainIn: DownhillTerrain) -> void:
 	nodTerrain = nodTerrainIn
 	_fltGridStep = nodTerrain.settings.cell_size / float(1 << nodTerrain.max_lod) / float(nodTerrain.cell_resolution)
@@ -506,6 +529,17 @@ func _autopilot(fltDelta: float) -> void:
 		var fltAcross := vc3To.dot(_nose().cross(Vector3.UP))
 		var fltClose := 1.0 - clampf(vc3To.length() / 14.0, 0.0, 1.0)
 		fltAvoid -= signf(fltAcross + 0.001) * fltClose
+	# In the trees, keep to a trail if there is one near: lean towards the side where the
+	# trail's middle is closer.
+	var resSettings := nodTerrain.settings
+	if resSettings.trails and fltAvoid != 0.0:
+		var vc3Side := _nose().cross(Vector3.UP) * 5.0
+		var vc3L := nodTerrain.to_world(vc3Ahead - vc3Side)
+		var vc3R := nodTerrain.to_world(vc3Ahead + vc3Side)
+		var fltL := resSettings.trail_distance(vc3L.x, vc3L.z)
+		var fltR := resSettings.trail_distance(vc3R.x, vc3R.z)
+		if minf(fltL, fltR) < resSettings.trail_spacing * 0.25:
+			fltWant -= clampf((fltL - fltR) * 0.08, -0.6, 0.6)
 	var fltDiff := wrapf(fltWant - fltHeading, -PI, PI)
 	fltInputLean = clampf(-fltDiff * 2.2 + fltAvoid * 1.2, -1.0, 1.0)
 	fltInputBrake = clampf((fltSpeed - fltAutoSpeed) / 6.0, 0.0, 1.0)
@@ -545,7 +579,7 @@ func _place() -> void:
 		_nodModel.rotation = Vector3.ZERO
 		_nodModel.stance = 0.0
 	else:
-		_nodModel.position = Vector3(0.0, DECK_HEIGHT, 0.0)
+		_nodModel.position = Vector3(0.0, fltDeckHeight, 0.0)
 		_nodModel.rotation = Vector3.ZERO
 		_nodModel.stance = 1.0
 	_nodModel.lean = fltLean / fltMaxLean
@@ -579,8 +613,10 @@ func _build_model() -> void:
 	_nodLean = Node3D.new()
 	_nodLean.name = "Lean"
 	add_child(_nodLean)
-	var resBoard: PackedScene = load("res://game/board.tscn")
-	var nodBoard := resBoard.instantiate()
+	# The board: yours (scene or mesh) or the built-in one, inside a Board so it tilts.
+	var nodBoard: Node3D = _own_model(resBoardScene, resBoardMesh, fltBoardYaw, fltBoardScale, Vector3.ZERO)
+	if nodBoard == null:
+		nodBoard = (load("res://game/board.tscn") as PackedScene).instantiate()
 	if not nodBoard is Board:
 		var nodHolder := Board.new()
 		nodHolder.add_child(nodBoard)
@@ -593,11 +629,37 @@ func _build_model() -> void:
 		nodSpray.position = Vector3(0.0, 0.03, fltZ) # off the edge, front and back
 		add_child(nodSpray)
 		_sprayArray.append(nodSpray)
-	var resRider: PackedScene = load("res://game/rider_model.tscn")
-	var nodRider := resRider.instantiate()
+	# The rider: yours or the built-in one. Anything that isn't a RiderModel is put inside
+	# one, so its AnimationPlayer (if any) is still driven.
+	var nodRider: Node3D = _own_model(resRiderScene, resRiderMesh, fltRiderYaw, fltRiderScale, vc3RiderOffset)
+	if nodRider == null:
+		nodRider = (load("res://game/rider_model.tscn") as PackedScene).instantiate()
 	if nodRider is RiderModel:
 		_nodModel = nodRider
 	else:
 		_nodModel = RiderModel.new()
 		_nodModel.add_child(nodRider)
 	_nodLean.add_child(_nodModel)
+
+
+## Your scene or mesh, turned, scaled and moved to line up (null when neither is set).
+func _own_model(resScene: PackedScene, resMesh: Mesh, fltYaw: float, fltScale: float, vc3Offset: Vector3) -> Node3D:
+	var nodModel: Node3D = null
+	if resScene != null:
+		nodModel = resScene.instantiate() as Node3D
+	elif resMesh != null:
+		var nodMesh := MeshInstance3D.new()
+		nodMesh.mesh = resMesh
+		nodModel = nodMesh
+	if nodModel == null:
+		return null
+	if nodModel is RiderModel or nodModel is Board:
+		return nodModel # already set up: used as it is
+	# Wrapped, so the turn and scale don't fight the model's own transform.
+	var nodHolder := Node3D.new()
+	nodHolder.name = "YourModel"
+	nodHolder.add_child(nodModel)
+	nodHolder.rotation_degrees.y = fltYaw
+	nodHolder.scale = Vector3.ONE * fltScale
+	nodHolder.position = vc3Offset
+	return nodHolder

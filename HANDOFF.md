@@ -71,6 +71,35 @@ everything does. These notes are the reasons and the checks.
 - Screenshots on lavapipe (Forward+, clouds on): title and riding, in `docs/`. Loading takes
   about 5 minutes on software rendering (12 s headless on 4 cores).
 
+## Follow-up (10 Dec, owner's feedback)
+
+- The slide and jumps feel right (owner).
+- Feet came off the board when tucked or leaning forward: the placeholder dropped and pitched
+  its whole body, legs included, about the feet. Now the legs are two bones (thigh, shin) with
+  a knee solved so the foot stays under the hip: hip bend = acos((0.9 - crouch) / 0.9), knee
+  = -2x that, ankle = +x that so the boot stays flat. The torso bends at the hips.
+  `tools/pose_shots.gd` checks it.
+- The owner wants to set the slope and valley values by hand: the terrain settings moved from
+  code into `game/mountain.tres` (`resMountain` on Main), with Custom choices on the title.
+
+- Loading (owner): the loading camera sat in the rider and showed the ground being built.
+  Now the rider is hidden while loading, the camera waits 1.2 km up facing downhill and
+  tilted 35 degrees up (only sky and clouds), and the first start shows the boot splash
+  full screen instead (`GameSettings.first_load`).
+- Title (owner: "a single terrain, camera in close"): the title starts with
+  `view_cells` 1 (DownhillTerrain's new `set_view_cells`) in thick haze, the camera 4.2 m
+  out; Ride widens it to the Detail setting and the haze eases out. Headless: title ready
+  in 8 s instead of 12.
+- Trees blocked the way at any density (owner): trails through the forest, made in
+  DownhillTerrain (see its HANDOFF), turned on in `mountain.tres`. The autopilot leans
+  towards the nearer trail when trees are ahead.
+
+- Own models (owner: "somewhere in the code to assign an imported mesh"): exports under
+  "Your own models" on Main, passed to the Snowboarder before it builds. `_own_model` in
+  `snowboarder.gd` wraps a scene or mesh in a "YourModel" holder (turn, scale, offset) and
+  puts that inside a RiderModel or Board, so animations and edge tilt still work. Tested
+  headless with a capsule rider and a box board. README has the facing and origin notes.
+
 ## Known, not done
 
 - The terrain's rises drop away very steeply on their far side (it was made for flying over,
