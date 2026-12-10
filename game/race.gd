@@ -54,6 +54,7 @@ var _vc3CableArray: Array[PackedVector3Array] = [] # up and down, scene space at
 var _fltCableLength: Array[float] = []
 var _fltChairClock := 0.0
 var _vc3StopPoint := Vector3.ZERO # world
+var _fltLastRide := 0.0 # The rider's own clock at the last update (the race runs on it).
 
 
 func setup(nodTerrainIn: DownhillTerrain, intModeIn: int, intStyle: int) -> void:
@@ -89,6 +90,7 @@ func reset() -> void:
 	intMade = 0
 	_fltIndex = 0.0
 	_intNextGate = 0
+	_fltLastRide = 0.0
 	for dicGate in gateArray:
 		dicGate.result = 0
 		_colour_gate(dicGate)
@@ -149,6 +151,9 @@ func aim_point(vc3RiderScene: Vector3) -> Vector3:
 ## clock and calls the finish.
 func update(fltDelta: float, nodRider: Snowboarder) -> void:
 	_move_chairs(fltDelta)
+	# The clock runs on the rider's simulated time, so a slow frame can't add time unfairly.
+	var fltSim := maxf(nodRider.fltRideTime - _fltLastRide, 0.0)
+	_fltLastRide = nodRider.fltRideTime
 	var vc3World := nodTerrain.to_world(nodRider.global_position)
 	var vc2Pos := Vector2(vc3World.x, vc3World.z)
 	var fltWas := _fltIndex
@@ -159,7 +164,7 @@ func update(fltDelta: float, nodRider: Snowboarder) -> void:
 		started.emit()
 	if phase != Phase.RUNNING:
 		return
-	fltTime += fltDelta
+	fltTime += fltSim
 	while _intNextGate < gateArray.size() and _fltIndex >= float(gateArray[_intNextGate].index):
 		var dicGate: Dictionary = gateArray[_intNextGate]
 		var fltAcross: float = (vc2Pos - dicGate.centre).dot(dicGate.across)
