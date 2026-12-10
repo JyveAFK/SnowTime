@@ -1,0 +1,603 @@
+class_name Snowboarder
+extends Node3D
+## The rider and the snowboard, free to go anywhere on the mountain (no road to follow).
+## Not a physics body: the ride is worked out here, on the ground's height from the terrain.
+##
+## Speed comes from the slope (gravity along the ground), less air drag, less the snow's own
+## friction, less the brake. Steering is leaning: the lean is a spring that eases towards
+## where you push it, and the lean angle sets how hard the board turns (a carve holds when
+## g * tan(lean) matches speed^2 / radius, so the turn rate is g * tan(lean) / speed).
+## The edge grips sideways, so the board's travel swings round with its nose; whatever
+## sideways speed the edge takes off goes mostly back into the run when carving cleanly.
+##
+## Brake (S) scrubs the board sideways and digs the edge in, so you can carve tighter while
+## you slow down. W pushes when slow (a skate with the back foot) and tucks when moving
+## (less drag, a little past the soft top speed). Holding drift lets the board break loose:
+## it turns into the slide, grips less and leans a little deeper (snow uses the ice settings
+## from Downhill Surf; frozen pools are slipperier still).
+##
+## The ground can fall away faster than gravity pulls you down (ledge drops, the far side of a
+## rise, crests at speed): then you fly, and land on whatever is below. Land very hard, or hit
+## a tree fast, and you go down in the snow: W gets you up. Stop for a while with no input and
+## the rider steps off to take in the view (W hops back on).
+
+signal crashed
+signal stepped_off
+signal hopped_on
+
+enum Mode { RIDE, OFF }
+
+@export_group("Speed")
+## Soft top speed (km/h): the air drags much harder as you near it. Tucking runs a little
+## past it.
+@export var fltTopSpeedKmh := 75.0
+## Air drag (per metre), and the share of it left while tucked.
+@export var fltDrag := 0.0042
+@export var fltTuckDrag := 0.5
+## Snow friction (a share of the weight): how quickly you slow on the flat.
+@export var fltSnowFriction := 0.035
+## The same on ice (frozen pools).
+@export var fltIceFriction := 0.008
+@export var fltBrakePower := 4.5
+@export var fltPushPower := 2.4
+## Below this speed (m/s) W pushes; above it W tucks.
+@export var fltPushSpeed := 4.5
+@export var fltMaxSpeed := 45.0
+
+@export_group("Lean and steering")
+## Furthest lean (radians).
+@export var fltMaxLean := 0.85
+## How fast the lean follows (higher is snappier). It is a spring, so it eases in and out.
+@export var fltLeanResponse := 6.0
+## Fastest the board can turn (radians per second), however hard you lean at low speed.
+@export var fltMaxTurnRate := 2.6
+## Below this speed (m/s) the turn rate stops growing: you pivot the board instead.
+@export var fltPivotSpeed := 3.0
+## How quickly the edge kills sideways speed (per second): higher grips harder.
+@export var fltEdgeGrip := 5.0
+## Share of the sideways speed the edge takes off that goes back into the run when carving
+## (the rest is scrubbed off as spray).
+@export var fltCarveKeep := 0.8
+## Braking lets you turn tighter: extra lean (radians) and steering at full brake.
+@export var fltBrakeCarveLean := 0.22
+@export var fltBrakeCarveSteer := 0.6
+## How far (radians) the board swings sideways to scrub speed at full brake.
+@export var fltBrakeSkid := 0.9
+
+@export_group("Drift and slide")
+## Slide angle (radians) at full drift: snow (Downhill Surf's ice setting) and ice.
+@export var fltDriftSlipSnow := 0.55
+@export var fltDriftSlipIce := 0.8
+## Share of the lean's grip kept while drifting.
+@export var fltDriftGripSnow := 0.6
+@export var fltDriftGripIce := 0.4
+## Speed scrubbed off by a full slide (m/s^2).
+@export var fltDriftScrubSnow := 0.35
+@export var fltDriftScrubIce := 0.2
+## Edge grip kept on ice when not drifting.
+@export var fltIceGrip := 0.4
+
+@export_group("Air and crashes")
+## Landing harder than this (m/s into the ground) puts you down in the snow.
+@export var fltCrashImpact := 11.0
+## Hitting a tree faster than this (m/s) puts you down.
+@export var fltTreeCrashSpeed := 7.0
+## Seconds stopped, with no input, before the rider steps off to take in the view.
+@export var fltStepOffAfter := 4.0
+## Metres from the rider to the middle of a tree trunk that counts as a hit (plus the trunk).
+@export var fltRiderRadius := 0.35
+
+const GRAVITY := 9.81
+const DECK_HEIGHT := 0.03
+## Physics steps per second (the ride is stepped in small fixed steps).
+const STEP_RATE := 120.0
+
+var nodTerrain: DownhillTerrain
+var mode := Mode.RIDE
+var bolRiding := false
+## Autopilot: rides itself down the fall line in gentle S turns, round the trees (title
+## screen, demo). Any input takes over when bolAutoYields is set.
+var bolAutopilot := false
+var fltAutoSpeed := 12.0
+
+# Inputs, -1..1 for lean, 0..1 for the rest.
+var fltInputLean := 0.0
+var fltInputBrake := 0.0
+var fltInputPush := 0.0
+var fltInputDrift := 0.0
+
+var vc3Velocity := Vector3.ZERO
+## Radians: the board's nose points along -Z turned by this about +Y.
+var fltHeading := 0.0
+var fltLean := 0.0
+var fltSpeed := 0.0
+var bolAirborne := false
+var fltAirTime := 0.0
+var bolTucked := false
+var bolPushing := false
+var fltDrift := 0.0
+## Radians the board is turned off its line of travel (drift and brake skid; + right).
+var fltSlip := 0.0
+var fltIce := 0.0
+## 0..1: how much snow the edge is throwing (carving hard, braking, drifting).
+var fltSpray := 0.0
+var fltTurnRate := 0.0
+var fltOffTime := 0.0
+var bolCrashed := false
+var fltRideTime := 0.0
+var fltTopSpeed := 0.0
+var fltDistance := 0.0
+var fltDrop := 0.0
+var intCrashes := 0
+## Why the last fall happened (for the log and tests).
+var strCrashReason := ""
+var fltLongestAir := 0.0
+
+var _vc3Normal := Vector3.UP
+var _vc3ShownUp := Vector3.UP
+var _fltLeanVel := 0.0
+var _fltPushPhase := 0.0
+var _bolPushWas := false
+var _fltStill := 0.0
+var _fltStepAccum := 0.0
+var _fltStartY := 0.0
+var _fltAutoClock := 0.0
+var _fltAutoSide := 1.0
+var _nodLean: Node3D
+var _nodModel: RiderModel
+var _nodBoard: Board
+var _sprayArray: Array[SnowSpray] = []
+var _fltWind := 0.0
+var _fltGridStep := 2.0
+
+
+func setup(nodTerrainIn: DownhillTerrain) -> void:
+	nodTerrain = nodTerrainIn
+	_fltGridStep = nodTerrain.settings.cell_size / float(1 << nodTerrain.max_lod) / float(nodTerrain.cell_resolution)
+	if _nodLean == null:
+		_build_model()
+	add_to_group(nodTerrain.shift_group)
+
+
+## Put the rider on the ground at a scene position, facing downhill, stopped.
+func place_at(vc3Spot: Vector3) -> void:
+	var vc3Down := nodTerrain.get_downhill_direction(vc3Spot.x, vc3Spot.z)
+	fltHeading = atan2(-vc3Down.x, -vc3Down.z)
+	global_position = Vector3(vc3Spot.x, ground_height(vc3Spot.x, vc3Spot.z), vc3Spot.z)
+	vc3Velocity = _nose() * 3.0
+	fltLean = 0.0
+	_fltLeanVel = 0.0
+	bolAirborne = false
+	mode = Mode.RIDE
+	bolCrashed = false
+	fltDrift = 0.0
+	fltSlip = 0.0
+	_vc3Normal = ground_normal(global_position.x, global_position.z)
+	_vc3ShownUp = _vc3Normal
+	reset_stats()
+	_place()
+
+
+func reset_stats() -> void:
+	fltRideTime = 0.0
+	fltTopSpeed = 0.0
+	fltDistance = 0.0
+	fltDrop = 0.0
+	intCrashes = 0
+	fltLongestAir = 0.0
+	_fltStartY = nodTerrain.to_world(global_position).y if nodTerrain != null else 0.0
+
+
+func step(fltDelta: float) -> void:
+	if nodTerrain == null or not nodTerrain.is_ready():
+		return
+	if bolAutopilot:
+		_autopilot(fltDelta)
+	_fltStepAccum += fltDelta
+	var fltDt := 1.0 / STEP_RATE
+	var intSteps := 0
+	while _fltStepAccum >= fltDt and intSteps < 12:
+		_fltStepAccum -= fltDt
+		intSteps += 1
+		if not bolRiding:
+			continue
+		fltRideTime += fltDt
+		if mode == Mode.RIDE:
+			_physics(fltDt)
+		else:
+			_off(fltDt)
+	if intSteps >= 12:
+		_fltStepAccum = 0.0
+	fltDrop = _fltStartY - nodTerrain.to_world(global_position).y
+	_place()
+
+
+# --- The ground ----------------------------------------------------------------------------
+
+## The ground's height as drawn close up: the finest cells' triangles, so the board sits on
+## the snow you see.
+func surface_height(fltX: float, fltZ: float) -> float:
+	var vc3Origin := nodTerrain.get_origin()
+	var fltStep := _fltGridStep
+	var fltU := (fltX + vc3Origin.x) / fltStep
+	var fltV := (fltZ + vc3Origin.z) / fltStep
+	var fltI := floorf(fltU)
+	var fltJ := floorf(fltV)
+	fltU -= fltI
+	fltV -= fltJ
+	var fltX0 := fltI * fltStep - vc3Origin.x
+	var fltZ0 := fltJ * fltStep - vc3Origin.z
+	var fltH10 := nodTerrain.get_height(fltX0 + fltStep, fltZ0)
+	var fltH01 := nodTerrain.get_height(fltX0, fltZ0 + fltStep)
+	# The same split as the cell mesh: (0,0)-(1,0)-(0,1) and (1,0)-(1,1)-(0,1).
+	if fltU + fltV <= 1.0:
+		var fltH00 := nodTerrain.get_height(fltX0, fltZ0)
+		return fltH00 + (fltH10 - fltH00) * fltU + (fltH01 - fltH00) * fltV
+	var fltH11 := nodTerrain.get_height(fltX0 + fltStep, fltZ0 + fltStep)
+	return fltH11 + (fltH01 - fltH11) * (1.0 - fltU) + (fltH10 - fltH11) * (1.0 - fltV)
+
+
+## The ground the board rides on: the drawn surface, softened over about a metre so the
+## edges between its triangles don't jolt the board or throw it in the air.
+func ground_height(fltX: float, fltZ: float) -> float:
+	var fltR := 0.9
+	return (2.0 * surface_height(fltX, fltZ) + surface_height(fltX + fltR, fltZ + fltR) + surface_height(fltX - fltR, fltZ + fltR)
+		+ surface_height(fltX + fltR, fltZ - fltR) + surface_height(fltX - fltR, fltZ - fltR)) / 6.0
+
+
+## The ground's up direction, smoothed over about a board length (the triangles' own normals
+## would jolt the board at every edge).
+func ground_normal(fltX: float, fltZ: float) -> Vector3:
+	var fltR := 1.2
+	var fltDx := surface_height(fltX + fltR, fltZ) - surface_height(fltX - fltR, fltZ)
+	var fltDz := surface_height(fltX, fltZ + fltR) - surface_height(fltX, fltZ - fltR)
+	return Vector3(-fltDx, 2.0 * fltR, -fltDz).normalized()
+
+
+func _nose() -> Vector3:
+	return Vector3(-sin(fltHeading), 0.0, -cos(fltHeading))
+
+
+# --- Riding ----------------------------------------------------------------------------------
+
+func _physics(fltDt: float) -> void:
+	var vc3Pos := global_position
+	if bolAirborne:
+		_air(fltDt, vc3Pos)
+		return
+	var vc3N := _vc3Normal
+	var vc3Gravity := Vector3(0.0, -GRAVITY, 0.0)
+	var vc3Along := vc3Gravity - vc3N * vc3Gravity.dot(vc3N) # gravity along the ground
+	# The board's nose and right side, on the ground.
+	var vc3Nose := _nose()
+	vc3Nose = (vc3Nose - vc3N * vc3Nose.dot(vc3N)).normalized()
+	var vc3Right := vc3Nose.cross(vc3N)
+	var fltFwd := vc3Velocity.dot(vc3Nose)
+	var fltSide := vc3Velocity.dot(vc3Right)
+	fltSpeed = vc3Velocity.length()
+	var fltDir := 1.0 if fltFwd >= 0.0 else -1.0 # riding switch (backwards) works too
+	fltIce = nodTerrain.get_ice(vc3Pos.x, vc3Pos.z)
+
+	# W: push when slow, tuck when moving (a little overlap so it doesn't flicker).
+	var bolW := fltInputPush > 0.1
+	if bolW:
+		bolTucked = fltSpeed > fltPushSpeed - 0.8 if bolTucked else fltSpeed > fltPushSpeed
+	else:
+		bolTucked = false
+	bolPushing = bolW and not bolTucked
+	if bolPushing and not _bolPushWas:
+		_fltPushPhase = 0.0
+	_bolPushWas = bolPushing
+
+	# Drift: eases in and out with the key (not while pushing or stopped).
+	var fltDriftWant := fltInputDrift if fltSpeed > 4.0 else 0.0
+	fltDrift = move_toward(fltDrift, fltDriftWant, fltDt * (3.0 if fltDriftWant > fltDrift else 2.0))
+	var fltGrip := 1.0 - fltDrift * (1.0 - lerpf(fltDriftGripSnow, fltDriftGripIce, fltIce))
+	var fltCarve := clampf(fltInputBrake, 0.0, 1.0) * clampf(fltSpeed / 4.0, 0.0, 1.0)
+
+	# Speed along the line of travel.
+	var fltTop := fltTopSpeedKmh / 3.6 * (1.12 if bolTucked else 1.0)
+	var vc3Travel := vc3Velocity / fltSpeed if fltSpeed > 0.05 else vc3Nose * fltDir
+	var fltAcc := -fltDrag * (fltTuckDrag if bolTucked else 1.0) * fltSpeed * fltSpeed
+	var fltOver := maxf(fltSpeed - 0.8 * fltTop, 0.0)
+	fltAcc -= 0.6 * fltOver * fltOver
+	var fltFriction := lerpf(fltSnowFriction, fltIceFriction, fltIce) * GRAVITY * vc3N.y
+	fltAcc -= fltFriction if fltSpeed > 0.05 else 0.0
+	# Braking: strong enough to hold you even on the steep, scrubbing as the board skids.
+	var fltDownhill := maxf(vc3Along.dot(vc3Travel), 0.0)
+	fltAcc -= (fltBrakePower + 0.9 * fltDownhill) * fltInputBrake * lerpf(1.0, 0.45, fltIce)
+	fltAcc -= lerpf(fltDriftScrubSnow, fltDriftScrubIce, fltIce) * fltDrift * clampf(fltSpeed / 10.0, 0.0, 1.0)
+	var fltNewSpeed := maxf(fltSpeed + fltAcc * fltDt, 0.0)
+	if fltSpeed > 0.05:
+		vc3Velocity *= fltNewSpeed / fltSpeed
+	vc3Velocity += vc3Along * fltDt
+	if bolPushing:
+		_fltPushPhase += fltDt / 0.85
+		# Each push: a strong kick, then the foot comes back.
+		vc3Velocity += vc3Nose * fltDir * fltPushPower * (1.4 if fmod(_fltPushPhase, 1.0) < 0.45 else 0.3) * fltDt
+
+	# Leaning: a spring towards where you push it (deeper when braking or drifting).
+	var fltLeanMax := fltMaxLean + fltBrakeCarveLean * fltCarve + 0.12 * fltDrift
+	var fltTarget := clampf(fltInputLean * fltLeanMax * (0.8 + 0.2 * fltBrakeCarveSteer * fltCarve + 0.35 * fltDrift), -fltLeanMax, fltLeanMax)
+	if fltSpeed < 1.0:
+		fltTarget *= fltSpeed # standing still: no lean, the board pivots instead
+	var fltW := fltLeanResponse * (1.0 + 0.4 * fltCarve)
+	_fltLeanVel += (fltW * fltW * (fltTarget - fltLean) - 2.0 * fltW * _fltLeanVel) * fltDt
+	fltLean = clampf(fltLean + _fltLeanVel * fltDt, -fltLeanMax, fltLeanMax)
+
+	# Steering pull from the lean: the turn that balances it, g tan(lean) / v.
+	fltSpeed = vc3Velocity.length()
+	var fltPull := GRAVITY * tan(fltLean) * fltGrip * (1.0 + fltBrakeCarveSteer * fltCarve + 0.35 * fltDrift)
+	var fltRate := fltPull / maxf(fltSpeed, fltPivotSpeed)
+	if fltSpeed < fltPivotSpeed:
+		# Slow: twist the board round on the spot.
+		fltRate += fltInputLean * 1.4 * (1.0 - fltSpeed / fltPivotSpeed)
+	fltTurnRate = clampf(fltRate, -fltMaxTurnRate, fltMaxTurnRate) * fltDir
+	fltHeading -= fltTurnRate * fltDt
+
+	# The edge grips: sideways speed dies away, mostly turned back into the run when carving.
+	vc3Nose = _nose()
+	vc3Nose = (vc3Nose - vc3N * vc3Nose.dot(vc3N)).normalized()
+	vc3Right = vc3Nose.cross(vc3N)
+	fltFwd = vc3Velocity.dot(vc3Nose)
+	fltSide = vc3Velocity.dot(vc3Right)
+	var fltEdge := fltEdgeGrip * (1.0 + 1.4 * fltCarve) * lerpf(1.0, fltIceGrip, fltIce) * (1.0 - 0.55 * fltDrift)
+	var fltSideNew := fltSide * exp(-fltDt * fltEdge)
+	var fltKeep := fltCarveKeep * (1.0 - 0.6 * fltCarve) * (1.0 - 0.5 * fltDrift)
+	var fltLost := absf(fltSide) - absf(fltSideNew)
+	var fltFwdNew := fltFwd + (1.0 if fltFwd >= 0.0 else -1.0) * fltLost * fltKeep
+	vc3Velocity = vc3Nose * fltFwdNew + vc3Right * fltSideNew
+	if fltSpeed < 0.2 and fltInputPush < 0.1:
+		vc3Velocity *= exp(-fltDt * 3.0)
+	vc3Velocity = vc3Velocity.limit_length(fltMaxSpeed)
+
+	# The board turns off its line in a drift, and sideways to scrub when braking.
+	var fltSlipWant := fltDrift * lerpf(fltDriftSlipSnow, fltDriftSlipIce, fltIce) * clampf(fltLean / fltMaxLean, -1.0, 1.0) * clampf(fltSpeed / 10.0, 0.0, 1.0)
+	var fltSkidSide := signf(fltLean) if absf(fltLean) > 0.05 else 1.0
+	fltSlipWant += fltSkidSide * fltInputBrake * fltBrakeSkid * clampf(fltSpeed / 6.0, 0.0, 1.0)
+	fltSlip = lerpf(fltSlip, fltSlipWant, 1.0 - exp(-fltDt * 5.0))
+	fltSpray = clampf(maxf(maxf(fltDrift, fltInputBrake), absf(fltLean) / fltMaxLean * 0.6 * (1.0 - fltKeep * 0.5)) * clampf(fltSpeed / 8.0, 0.0, 1.0), 0.0, 1.0)
+
+	# Move, then follow the ground (or leave it, if it falls away faster than gravity pulls).
+	var vc3Next := vc3Pos + vc3Velocity * fltDt
+	var fltGround := ground_height(vc3Next.x, vc3Next.z)
+	var fltGap := vc3Next.y - fltGround
+	fltDistance += (vc3Next - vc3Pos).length()
+	# Gravity can only pull the board down so far in one step: if the ground drops further,
+	# it has fallen away and the board flies.
+	if fltGap > 0.5 * GRAVITY * vc3N.y * fltDt * fltDt * 1.3 + 0.002 and fltSpeed > 4.0:
+		bolAirborne = true
+		fltAirTime = 0.0
+		global_position = vc3Next
+	else:
+		vc3Next.y = fltGround
+		global_position = vc3Next
+		var vc3NewN := ground_normal(vc3Next.x, vc3Next.z)
+		var fltKeepSpeed := vc3Velocity.length()
+		vc3Velocity -= vc3NewN * vc3Velocity.dot(vc3NewN)
+		if vc3Velocity.length() > 0.001:
+			vc3Velocity = vc3Velocity.normalized() * fltKeepSpeed
+		_vc3Normal = vc3NewN
+	_trees()
+	fltSpeed = vc3Velocity.length()
+	fltTopSpeed = maxf(fltTopSpeed, fltSpeed)
+	# Stopped, with nothing pressed, for a while: step off and take in the view.
+	var bolIdle := absf(fltInputLean) < 0.1 and fltInputPush < 0.1 and fltInputBrake < 0.1
+	_fltStill = _fltStill + fltDt if fltSpeed < 0.3 and bolIdle and not bolAutopilot else 0.0
+	if _fltStill > fltStepOffAfter:
+		_go_off(false)
+
+
+func _air(fltDt: float, vc3Pos: Vector3) -> void:
+	fltAirTime += fltDt
+	fltLongestAir = maxf(fltLongestAir, fltAirTime)
+	fltSpeed = vc3Velocity.length()
+	vc3Velocity.y -= GRAVITY * fltDt
+	vc3Velocity *= 1.0 - fltDrag * fltSpeed * fltDt
+	# A little spin in the air from the lean; the lean itself eases back.
+	fltHeading -= fltInputLean * 1.6 * fltDt
+	fltLean = lerpf(fltLean, 0.0, 1.0 - exp(-fltDt * 3.0))
+	_fltLeanVel = 0.0
+	fltSlip = lerpf(fltSlip, 0.0, 1.0 - exp(-fltDt * 3.0))
+	fltSpray = 0.0
+	bolTucked = fltInputPush > 0.1
+	var vc3Next := vc3Pos + vc3Velocity * fltDt
+	fltDistance += (vc3Next - vc3Pos).length()
+	var fltGround := ground_height(vc3Next.x, vc3Next.z)
+	if vc3Next.y > fltGround:
+		global_position = vc3Next
+		return
+	# Landing: the speed into the ground is lost, the rest carries on along it.
+	vc3Next.y = fltGround
+	global_position = vc3Next
+	var vc3N := ground_normal(vc3Next.x, vc3Next.z)
+	var fltInto := -vc3Velocity.dot(vc3N)
+	vc3Velocity += vc3N * maxf(fltInto, 0.0)
+	_vc3Normal = vc3N
+	bolAirborne = false
+	# Landed far off the line of travel (more than about 70 degrees, either way round): down.
+	var vc3Flat := Vector3(vc3Velocity.x, 0.0, vc3Velocity.z)
+	var fltOff := 0.0
+	if vc3Flat.length() > 3.0:
+		fltOff = absf(_nose().dot(vc3Flat.normalized()))
+	if fltInto > fltCrashImpact or (vc3Flat.length() > 6.0 and fltOff < 0.35):
+		_crash("hard landing (%.1f m/s into the snow)" % fltInto if fltInto > fltCrashImpact else "landed sideways")
+	else:
+		# The board straightens to the nearer of nose or tail along the travel.
+		vc3Velocity *= lerpf(1.0, 0.85, clampf(fltInto / fltCrashImpact, 0.0, 1.0))
+
+
+func _trees() -> void:
+	var vc3Pos := global_position
+	for vc3Tree in nodTerrain.get_trees_near(vc3Pos.x, vc3Pos.z, 2.5):
+		var fltTrunk := 0.035 * vc3Tree.z + fltRiderRadius
+		var vc2Away := Vector2(vc3Pos.x - vc3Tree.x, vc3Pos.z - vc3Tree.y)
+		var fltDist := vc2Away.length()
+		if fltDist >= fltTrunk:
+			continue
+		vc2Away = vc2Away / maxf(fltDist, 0.001) if fltDist > 0.001 else Vector2(1.0, 0.0)
+		var vc3Away := Vector3(vc2Away.x, 0.0, vc2Away.y)
+		global_position = Vector3(vc3Tree.x, vc3Pos.y, vc3Tree.y) + vc3Away * fltTrunk
+		global_position.y = ground_height(global_position.x, global_position.z)
+		var fltInto := -vc3Velocity.dot(vc3Away)
+		if fltInto > fltTreeCrashSpeed:
+			_crash("hit a tree at %.0f km/h" % (fltInto * 3.6))
+			return
+		if fltInto > 0.0:
+			vc3Velocity += vc3Away * fltInto * 1.3 # a glancing knock off the trunk
+			vc3Velocity *= 0.8
+
+
+func _crash(strWhy: String) -> void:
+	strCrashReason = strWhy
+	intCrashes += 1
+	_go_off(true)
+	crashed.emit()
+
+
+func _go_off(bolCrash: bool) -> void:
+	mode = Mode.OFF
+	bolCrashed = bolCrash
+	fltOffTime = 0.0
+	vc3Velocity = Vector3.ZERO
+	fltSpeed = 0.0
+	fltDrift = 0.0
+	bolTucked = false
+	bolPushing = false
+	bolAirborne = false
+	_fltStill = 0.0
+	if not bolCrash:
+		stepped_off.emit()
+
+
+func _off(fltDt: float) -> void:
+	fltOffTime += fltDt
+	fltLean = lerpf(fltLean, 0.0, 1.0 - exp(-fltDt * 4.0))
+	fltSlip = lerpf(fltSlip, 0.0, 1.0 - exp(-fltDt * 4.0))
+	fltSpray = 0.0
+	if not bolAirborne:
+		global_position.y = ground_height(global_position.x, global_position.z)
+	if (fltInputPush > 0.1 or bolAutopilot) and fltOffTime > (1.2 if bolCrashed else 0.4):
+		# Up again: face downhill-ish (the nearer way round) and push off.
+		mode = Mode.RIDE
+		bolCrashed = false
+		var vc3Down := nodTerrain.get_downhill_direction(global_position.x, global_position.z)
+		var fltDownHeading := atan2(-vc3Down.x, -vc3Down.z)
+		fltHeading = lerp_angle(fltHeading, fltDownHeading, 0.6)
+		vc3Velocity = _nose() * 2.5
+		bolPushing = true
+		_fltPushPhase = 0.0
+		hopped_on.emit()
+
+
+# --- Autopilot --------------------------------------------------------------------------------
+
+func _autopilot(fltDelta: float) -> void:
+	_fltAutoClock += fltDelta
+	var vc3Pos := global_position
+	var vc3Down := nodTerrain.get_downhill_direction(vc3Pos.x, vc3Pos.z)
+	# Gentle S turns across the fall line.
+	var fltWant := atan2(-vc3Down.x, -vc3Down.z) + sin(_fltAutoClock * 0.45) * 0.55
+	# Look ahead for trees and swing away from them.
+	var vc3Ahead := vc3Pos + _nose() * 9.0
+	var fltAvoid := 0.0
+	for vc3Tree in nodTerrain.get_trees_near(vc3Ahead.x, vc3Ahead.z, 7.0):
+		var vc3To := Vector3(vc3Tree.x - vc3Pos.x, 0.0, vc3Tree.y - vc3Pos.z)
+		var fltAcross := vc3To.dot(_nose().cross(Vector3.UP))
+		var fltClose := 1.0 - clampf(vc3To.length() / 14.0, 0.0, 1.0)
+		fltAvoid -= signf(fltAcross + 0.001) * fltClose
+	var fltDiff := wrapf(fltWant - fltHeading, -PI, PI)
+	fltInputLean = clampf(-fltDiff * 2.2 + fltAvoid * 1.2, -1.0, 1.0)
+	fltInputBrake = clampf((fltSpeed - fltAutoSpeed) / 6.0, 0.0, 1.0)
+	fltInputPush = 1.0 if fltSpeed < 3.0 else 0.0
+	fltInputDrift = 0.0
+	if bolAirborne:
+		fltInputLean = 0.0 # no spinning in the air: land straight
+
+
+# --- Placing the model ----------------------------------------------------------------------
+
+func _place() -> void:
+	if _nodLean == null:
+		return
+	# Stand on the ground's (smoothed) up, nose along the heading, turned by the slip.
+	_vc3ShownUp = _vc3ShownUp.slerp(_vc3Normal if not bolAirborne else Vector3.UP, 0.2).normalized()
+	var vc3Up := _vc3ShownUp
+	var vc3Nose := Vector3(-sin(fltHeading + fltSlip * -1.0), 0.0, -cos(fltHeading + fltSlip * -1.0))
+	vc3Nose = (vc3Nose - vc3Up * vc3Nose.dot(vc3Up)).normalized()
+	var vc3Right := vc3Nose.cross(vc3Up)
+	global_basis = Basis(vc3Right, vc3Up, -vc3Nose)
+	_nodLean.rotation = Vector3(0.0, 0.0, -fltLean)
+	_nodBoard.speed = fltSpeed
+	_nodBoard.lean = fltLean if mode == Mode.RIDE else 0.0
+	for nodSpray in _sprayArray:
+		nodSpray.set_strength(fltSpray if mode == Mode.RIDE and not bolAirborne else 0.0)
+	# The riding wind, for hair (and anything else that wants it).
+	var vc3WindDir := global_basis.z
+	var fltGust := clampf(fltSpeed / 18.0, 0.0, 1.0) if mode == Mode.RIDE else 0.0
+	_fltWind = lerpf(_fltWind, fltGust, 0.1)
+	RenderingServer.global_shader_parameter_set("rider_wind", Vector4(vc3WindDir.x, vc3WindDir.y, vc3WindDir.z, _fltWind))
+	if mode == Mode.OFF:
+		# Stood (or sat, after a fall) in the snow beside the board, facing downhill.
+		var vc3Spot := global_transform * Vector3(0.0, 0.0, 0.0) + global_basis.x * 0.9
+		var fltGround := clampf(surface_height(vc3Spot.x, vc3Spot.z) - global_position.y, -0.6, 0.4)
+		_nodModel.position = Vector3(0.9, fltGround, 0.0)
+		_nodModel.rotation = Vector3.ZERO
+		_nodModel.stance = 0.0
+	else:
+		_nodModel.position = Vector3(0.0, DECK_HEIGHT, 0.0)
+		_nodModel.rotation = Vector3.ZERO
+		_nodModel.stance = 1.0
+	_nodModel.lean = fltLean / fltMaxLean
+	_nodModel.speed = fltSpeed
+	_nodModel.tuck = 1.0 if bolTucked else 0.0
+	_nodModel.brake = fltInputBrake if mode == Mode.RIDE else 0.0
+	_nodModel.push = 1.0 if bolPushing else 0.0
+	_nodModel.push_phase = fmod(_fltPushPhase, 1.0)
+	_nodModel.off = mode == Mode.OFF
+	_nodModel.ending = false
+	_nodModel.fallen = bolCrashed
+	_nodModel.off_time = fltOffTime
+
+
+## Where the rider's head is (for the camera to look at, on or off the board).
+func body_position() -> Vector3:
+	if _nodModel == null:
+		return global_position + Vector3(0.0, 1.24, 0.0)
+	return _nodModel.global_position + Vector3(0.0, 1.24, 0.0)
+
+
+## The way the rider is going, flat (the board's nose when stopped).
+func travel_direction() -> Vector3:
+	var vc3Flat := Vector3(vc3Velocity.x, 0.0, vc3Velocity.z)
+	if vc3Flat.length() > 1.0:
+		return vc3Flat.normalized()
+	return _nose()
+
+
+func _build_model() -> void:
+	_nodLean = Node3D.new()
+	_nodLean.name = "Lean"
+	add_child(_nodLean)
+	var resBoard: PackedScene = load("res://game/board.tscn")
+	var nodBoard := resBoard.instantiate()
+	if not nodBoard is Board:
+		var nodHolder := Board.new()
+		nodHolder.add_child(nodBoard)
+		nodBoard = nodHolder
+	_nodBoard = nodBoard
+	add_child(_nodBoard)
+	_sprayArray.clear()
+	for fltZ: float in [-0.55, 0.55]:
+		var nodSpray := SnowSpray.new()
+		nodSpray.position = Vector3(0.0, 0.03, fltZ) # off the edge, front and back
+		add_child(nodSpray)
+		_sprayArray.append(nodSpray)
+	var resRider: PackedScene = load("res://game/rider_model.tscn")
+	var nodRider := resRider.instantiate()
+	if nodRider is RiderModel:
+		_nodModel = nodRider
+	else:
+		_nodModel = RiderModel.new()
+		_nodModel.add_child(nodRider)
+	_nodLean.add_child(_nodModel)

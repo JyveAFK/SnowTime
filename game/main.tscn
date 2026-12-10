@@ -1,0 +1,42 @@
+[gd_scene load_steps=5 format=3]
+
+[ext_resource type="Script" path="res://game/main.gd" id="1_main"]
+
+[sub_resource type="ProceduralSkyMaterial" id="ProceduralSkyMaterial_main"]
+sky_top_color = Color(0.32, 0.5, 0.82, 1)
+sky_horizon_color = Color(0.74, 0.82, 0.92, 1)
+
+[sub_resource type="Sky" id="Sky_main"]
+sky_material = SubResource("ProceduralSkyMaterial_main")
+radiance_size = 1
+
+[sub_resource type="Environment" id="Environment_main"]
+background_mode = 2
+sky = SubResource("Sky_main")
+ambient_light_source = 3
+tonemap_mode = 2
+tonemap_white = 2.2
+glow_enabled = true
+glow_intensity = 0.3
+glow_hdr_threshold = 1.4
+fog_enabled = true
+fog_light_color = Color(0.74, 0.83, 0.92, 1)
+fog_sun_scatter = 0.12
+fog_density = 5e-05
+fog_sky_affect = 0.0
+
+[node name="Main" type="Node3D"]
+script = ExtResource("1_main")
+
+[node name="WorldEnvironment" type="WorldEnvironment" parent="."]
+environment = SubResource("Environment_main")
+
+[node name="Sun" type="DirectionalLight3D" parent="."]
+transform = Transform3D(-0.8660254, -0.30783078, 0.39400545, 0, 0.7880108, 0.6156615, -0.50000006, 0.5331785, -0.68243736, 0, 0, 0)
+light_color = Color(1, 0.97, 0.92, 1)
+light_energy = 1.25
+shadow_enabled = true
+shadow_bias = 0.04
+shadow_normal_bias = 1.2
+directional_shadow_max_distance = 160.0
+directional_shadow_blend_splits = true
