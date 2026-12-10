@@ -223,7 +223,7 @@ func _build_finish() -> void:
 
 func _icon_button(intKind: int, strText: String, cllPress: Callable) -> Button:
 	var nodButton := Ui.button(strText, cllPress, 54.0)
-	nodButton.custom_minimum_size.x = 150.0
+	nodButton.custom_minimum_size.x = 215.0
 	var nodIcon := Glyph.make(intKind as Glyph.Kind, 26.0)
 	nodIcon.position = Vector2(10, 14)
 	nodButton.add_child(nodIcon)
