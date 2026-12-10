@@ -46,6 +46,8 @@ var weather: int = Weather.CLEAR
 var time_of_day: int = TimeOfDay.MIDDAY
 ## Set when the scene reloads for a new run: skip the title and ride straight away.
 var ride_on_load := false
+## True until the first mountain is ready: that wait shows the load screen (not saved).
+var first_load := true
 
 var _default_events := {}
 

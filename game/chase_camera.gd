@@ -13,7 +13,9 @@ extends Camera3D
 ## the same distance at any speed (the smoothing only softens the bumps and turns).
 ## When the rider is down in the snow (a fall, or stopped to take in the view) the camera
 ## orbits them, starting with a view back up the mountain (look around with A / D or a drag).
-## On the title screen it circles the rider slowly (`title_orbit`).
+## On the title screen it circles the rider slowly, close in (`title_orbit`). While the
+## mountain builds it waits up in the sky, looking at the clouds (`sky_wait`), so no
+## half-built ground shows.
 
 enum Style { CLOSE, WIDE, VERY_CLOSE, TIGHT }
 
@@ -144,14 +146,14 @@ func _orbit(delta: float) -> void:
 
 ## The title screen: a slow circle round the rider as they ride, a little above, with the
 ## mountain falling away beyond. `seconds` for one turn.
-func title_orbit(delta: float, seconds := 70.0) -> void:
+func title_orbit(delta: float, seconds := 70.0, dist := 4.2, rise := 1.2) -> void:
 	if rider == null or rider.nodTerrain == null:
 		return
 	_title_yaw += TAU / seconds * delta
 	var pivot := rider.body_position()
 	var dir := rider.travel_direction().rotated(Vector3.UP, PI * 0.75 + 0.6 * sin(_title_yaw))
-	var want := pivot + dir * 7.5 + Vector3(0, 2.2, 0)
-	want.y = maxf(want.y, rider.nodTerrain.get_height(want.x, want.z) + 1.0)
+	var want := pivot + dir * dist + Vector3(0, rise, 0)
+	want.y = maxf(want.y, rider.nodTerrain.get_height(want.x, want.z) + 0.8)
 	if not _ready_once:
 		global_position = want
 		_look = pivot
@@ -163,6 +165,17 @@ func title_orbit(delta: float, seconds := 70.0) -> void:
 	_roll = 0.0
 	_roll_vel = 0.0
 	fov = lerpf(fov, base_fov, 1.0 - exp(-delta * 2.0))
+
+
+## While the mountain builds: high over the start, facing downhill and tilted up at the sky
+## and clouds (nothing of the ground in view), swaying slowly.
+func sky_wait(delta: float) -> void:
+	_title_yaw += delta
+	global_position = Vector3(0.0, 1200.0, 0.0)
+	# Facing downhill (the ground falls away below the view), swaying gently side to side.
+	rotation = Vector3(deg_to_rad(35.0), 0.5 * sin(_title_yaw * 0.06), 0.0)
+	fov = base_fov
+	_ready_once = false
 
 
 ## The floating origin moved the world by `offset`: move everything the camera remembers too.

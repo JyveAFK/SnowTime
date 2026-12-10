@@ -14,3 +14,4 @@ wander_degrees = 18.0
 roughness_curve = SubResource("Curve_5wopy")
 detail_height = 500.0
 snowy = true
+trails = true

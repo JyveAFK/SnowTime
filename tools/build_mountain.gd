@@ -13,5 +13,6 @@ func _init() -> void:
 	resSettings.forest_amount = 0.45
 	resSettings.snowy = true
 	resSettings.freeze_pools = true
+	resSettings.trails = true
 	print("save mountain: ", ResourceSaver.save(resSettings, "res://game/mountain.tres"))
 	quit()

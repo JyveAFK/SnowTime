@@ -17,6 +17,8 @@ var _nodStats: Label
 var _nodDebug: Label
 var _nodLoading: PanelContainer
 var _nodLoadingText: Label
+var _nodSplash: ColorRect
+var _nodSplashText: Label
 var _nodTitle: PanelContainer
 var _nodMenu: PanelContainer
 var _nodMenuInfo: Label
@@ -51,6 +53,25 @@ func _ready() -> void:
 	_nodDebug.add_theme_constant_override("outline_size", 4)
 	_nodDebug.visible = false
 	_nodRoot.add_child(_nodDebug)
+
+	# The first start: the project's load screen (the boot splash) while the mountain builds.
+	_nodSplash = ColorRect.new()
+	_nodSplash.color = Color.BLACK
+	_nodSplash.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_nodRoot.add_child(_nodSplash)
+	var nodImage := TextureRect.new()
+	nodImage.texture = load("res://LuvDGodot.png")
+	nodImage.set_anchors_preset(Control.PRESET_FULL_RECT)
+	nodImage.stretch_mode = TextureRect.STRETCH_KEEP_CENTERED # native size, as the boot splash shows it
+	nodImage.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	_nodSplash.add_child(nodImage)
+	_nodSplashText = Ui.text("", 18)
+	_nodSplashText.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM, Control.PRESET_MODE_MINSIZE, 28)
+	_nodSplashText.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	_nodSplashText.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_nodSplashText.modulate = Color(1, 1, 1, 0.6)
+	_nodSplash.add_child(_nodSplashText)
+	_nodSplash.visible = false
 
 	_nodLoading = Ui.card(_nodRoot, 0.8)
 	var vbxLoading := _nodLoading.get_child(0) as VBoxContainer
@@ -131,10 +152,13 @@ func _build_menu() -> void:
 	_nodMenu.visible = false
 
 
-func set_loading(bolOn: bool, strText := "") -> void:
-	_nodLoading.visible = bolOn
+## The loading card (over the sky), or with bolSplash the full load screen (first start).
+func set_loading(bolOn: bool, strText := "", bolSplash := false) -> void:
+	_nodLoading.visible = bolOn and not bolSplash
+	_nodSplash.visible = bolOn and bolSplash
 	if strText != "":
 		_nodLoadingText.text = strText
+		_nodSplashText.text = strText
 
 
 func show_title(bolOn: bool) -> void:

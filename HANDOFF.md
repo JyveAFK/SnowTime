@@ -82,6 +82,24 @@ everything does. These notes are the reasons and the checks.
 - The owner wants to set the slope and valley values by hand: the terrain settings moved from
   code into `game/mountain.tres` (`resMountain` on Main), with Custom choices on the title.
 
+- Loading (owner): the loading camera sat in the rider and showed the ground being built.
+  Now the rider is hidden while loading, the camera waits 1.2 km up facing downhill and
+  tilted 35 degrees up (only sky and clouds), and the first start shows the boot splash
+  full screen instead (`GameSettings.first_load`).
+- Title (owner: "a single terrain, camera in close"): the title starts with
+  `view_cells` 1 (DownhillTerrain's new `set_view_cells`) in thick haze, the camera 4.2 m
+  out; Ride widens it to the Detail setting and the haze eases out. Headless: title ready
+  in 8 s instead of 12.
+- Trees blocked the way at any density (owner): trails through the forest, made in
+  DownhillTerrain (see its HANDOFF), turned on in `mountain.tres`. The autopilot leans
+  towards the nearer trail when trees are ahead.
+
+- Own models (owner: "somewhere in the code to assign an imported mesh"): exports under
+  "Your own models" on Main, passed to the Snowboarder before it builds. `_own_model` in
+  `snowboarder.gd` wraps a scene or mesh in a "YourModel" holder (turn, scale, offset) and
+  puts that inside a RiderModel or Board, so animations and edge tilt still work. Tested
+  headless with a capsule rider and a box board. README has the facing and origin notes.
+
 ## Known, not done
 
 - The terrain's rises drop away very steeply on their far side (it was made for flying over,

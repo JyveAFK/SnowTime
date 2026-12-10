@@ -12,7 +12,7 @@ extends Node3D
 ## slope or trees) reloads the scene and starts riding at once.
 ##
 ## Command line (after --): --autoplay (ride on autopilot, no title), --seconds=N (quit after
-## N seconds of riding, printing the run), --fast=N (time scale), --seed=N, --slope=0..3 (3 = custom),
+## N seconds of riding, printing the run), --fast=N (time scale), --seed=N, --trees=0..3, --slope=0..3 (3 = custom),
 ## --shots=DIR (a shot of the title, then screenshots every few seconds of riding on
 ## autopilot, with --shot-every=S; needs a display), --noclouds.
 
@@ -23,6 +23,27 @@ enum State { LOADING, TITLE, RIDING, MENU }
 ## inspector. The title screen's Slope and Trees then set the tilt and the trees on a copy
 ## (each has a "Custom" choice that keeps this file's values), and its Mountain sets the seed.
 @export var resMountain: DownhillTerrainSettings
+## The title screen draws only the nearest big cells (a quick start), in thick haze, with
+## the camera close in; Ride widens the view to the Detail setting.
+@export var intTitleViewCells := 1
+@export var fltTitleFog := 0.0022
+@export_group("Your own models")
+## Your own rider and board, instead of the built-in ones: drop an imported model (a .glb,
+## .gltf or .blend scene, or any PackedScene) or a Mesh in here. Line them up with the turn,
+## scale and offset. See "Your own rider and board" in the README for which way they face
+## and where their origins go.
+@export var resRiderScene: PackedScene
+@export var resRiderMesh: Mesh
+@export var fltRiderYaw := 0.0
+@export var fltRiderScale := 1.0
+@export var vc3RiderOffset := Vector3.ZERO
+@export var resBoardScene: PackedScene
+@export var resBoardMesh: Mesh
+@export var fltBoardYaw := 0.0
+@export var fltBoardScale := 1.0
+## How high the rider's feet stand above the board's origin.
+@export var fltDeckHeight := 0.03
+@export_group("")
 ## How far ahead of the rider the terrain's focus runs, in seconds of travel (capped).
 @export var fltFocusSeconds := 2.5
 @export var fltFocusMax := 70.0
@@ -56,6 +77,10 @@ var _intLanded := 0
 var _bolWasAir := false
 var _fltLoadClock := 0.0
 var _fltTitleShot := 0.0
+var _bolLoadShot := false
+var _intViewCells := 5
+var _fltFogNow := -1.0
+var _fltFogTarget := 0.00005
 
 
 func _ready() -> void:
@@ -70,6 +95,8 @@ func _ready() -> void:
 			GameSettings.ride_seed = int(strArg.trim_prefix("--seed="))
 		elif strArg.begins_with("--slope="):
 			GameSettings.slope = clampi(int(strArg.trim_prefix("--slope=")), 0, GameSettings.SLOPE_NAMES.size() - 1)
+		elif strArg.begins_with("--trees="):
+			GameSettings.trees = clampi(int(strArg.trim_prefix("--trees=")), 0, GameSettings.TREES_NAMES.size() - 1)
 		elif strArg.begins_with("--shots="):
 			_strShotsDir = strArg.trim_prefix("--shots=")
 			DirAccess.make_dir_recursive_absolute(_strShotsDir)
@@ -87,15 +114,16 @@ func _ready() -> void:
 		GameSettings.ride_seed += 1
 		_reload(true))
 	nodHud.title_pressed.connect(_to_title)
-	nodHud.set_loading(true)
+	nodHud.set_loading(true, "Building the mountain…", GameSettings.first_load)
 	nodHud.show_title(false)
+	nodRider.visible = false
 	nodAudio = RideAudio.new()
 	add_child(nodAudio)
 	GameSettings.changed.connect(_apply_look)
 	_apply_look()
 	nodTerrain.progress.connect(func(intDone: int, intTotal: int) -> void:
 		if state == State.LOADING:
-			nodHud.set_loading(true, "Building the mountain… %d%%" % int(100.0 * intDone / maxf(intTotal, 1.0))))
+			nodHud.set_loading(true, "Building the mountain… %d%%" % int(100.0 * intDone / maxf(intTotal, 1.0)), GameSettings.first_load))
 	nodTerrain.origin_shifted.connect(_on_origin_shifted)
 
 
@@ -128,7 +156,9 @@ func _build_world() -> void:
 	nodTerrain.keep_distance_factor = 1.5
 	nodTerrain.cache_memory_mb = 60.0
 	var intArray: Array = GameSettings.detail_terrain()
-	nodTerrain.view_cells = intArray[0]
+	_intViewCells = intArray[0]
+	# Straight into a ride: the full view now. The title: a small patch first.
+	nodTerrain.view_cells = _intViewCells if (GameSettings.ride_on_load or _bolAutoplay) else mini(intTitleViewCells, _intViewCells)
 	nodTerrain.cell_resolution = intArray[1]
 	nodTerrain.tree_grid = intArray[2]
 	add_child(nodTerrain)
@@ -149,6 +179,16 @@ func _build_world() -> void:
 
 	nodRider = Snowboarder.new()
 	nodRider.name = "Snowboarder"
+	nodRider.resRiderScene = resRiderScene
+	nodRider.resRiderMesh = resRiderMesh
+	nodRider.fltRiderYaw = fltRiderYaw
+	nodRider.fltRiderScale = fltRiderScale
+	nodRider.vc3RiderOffset = vc3RiderOffset
+	nodRider.resBoardScene = resBoardScene
+	nodRider.resBoardMesh = resBoardMesh
+	nodRider.fltBoardYaw = fltBoardYaw
+	nodRider.fltBoardScale = fltBoardScale
+	nodRider.fltDeckHeight = fltDeckHeight
 	add_child(nodRider)
 	nodRider.setup(nodTerrain)
 	nodRider.crashed.connect(func() -> void: print("[SnowTime] down in the snow: %s (%d so far)" % [nodRider.strCrashReason, nodRider.intCrashes]))
@@ -191,7 +231,7 @@ func _apply_look() -> void:
 	resSky.sky_top_color = colTop
 	resSky.sky_horizon_color = colHorizon
 	if nodAtmosphere != null:
-		nodAtmosphere.distance_fog = 0.00035 if bolSnowing else 0.00005
+		_fltFogTarget = 0.00035 if bolSnowing else 0.00005
 	_set_snowfall(900 if bolSnowing else 0)
 	if nodCamera != null:
 		nodCamera.style = GameSettings.camera_style as ChaseCamera.Style
@@ -246,7 +286,9 @@ func _on_origin_shifted(vc3Offset: Vector3) -> void:
 
 func _start() -> void:
 	# The mountain is ready: put the rider at the top, then the title (or straight on).
+	GameSettings.first_load = false
 	nodRider.place_at(Vector3.ZERO)
+	nodRider.visible = true
 	nodRider.bolRiding = true
 	nodCamera.snap()
 	nodHud.set_loading(false)
@@ -275,6 +317,8 @@ func _begin_ride() -> void:
 	nodRider.bolAutopilot = _bolAutoplay
 	nodRider.fltAutoSpeed = 16.0
 	nodRider.reset_stats()
+	if nodTerrain.view_cells != _intViewCells:
+		nodTerrain.set_view_cells(_intViewCells) # the whole mountain now
 	nodHud.show_title(false)
 	nodHud.show_riding(true)
 	nodCamera.snap()
@@ -356,8 +400,13 @@ func _stick_curve(fltValue: float) -> float:
 
 
 func _process(fltDelta: float) -> void:
+	_update_fog(fltDelta)
 	if state == State.LOADING:
+		nodCamera.sky_wait(fltDelta)
 		_fltLoadClock += fltDelta
+		if _strShotsDir != "" and _fltLoadClock > 3.0 and not _bolLoadShot:
+			_bolLoadShot = true
+			get_viewport().get_texture().get_image().save_png("%s/loading.png" % _strShotsDir)
 		if nodTerrain.is_ready() and not nodTerrain.is_loading() and _fltLoadClock > 0.5:
 			_start()
 		return
@@ -395,6 +444,20 @@ func _process(fltDelta: float) -> void:
 		if nodHud.bolDebugVisible:
 			nodHud.set_debug(_debug_text())
 		_watch(fltDelta)
+
+
+## Thick haze on the title (only a small patch is drawn), easing out to the weather's own
+## once riding, while the rest of the mountain streams in.
+func _update_fog(fltDelta: float) -> void:
+	if nodAtmosphere == null:
+		return
+	var fltWant := _fltFogTarget
+	if state == State.TITLE or (state == State.LOADING and nodTerrain.view_cells < _intViewCells):
+		fltWant = maxf(fltTitleFog, _fltFogTarget)
+	if _fltFogNow < 0.0:
+		_fltFogNow = fltWant
+	_fltFogNow = lerpf(_fltFogNow, fltWant, 1.0 - exp(-fltDelta * 0.6))
+	nodAtmosphere.distance_fog = _fltFogNow
 
 
 func _debug_text() -> String:

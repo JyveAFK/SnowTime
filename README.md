@@ -3,10 +3,13 @@
 Snowboard down a snowy mountain that never ends. Built in Godot 4.5 (tested on 4.5.1),
 Forward+, all GDScript and shaders, with no imported assets.
 
-Open the project and press Play. The boot splash shows while the mountain builds (about
-10 to 15 s on a desktop), then the title screen: the rider cruises down on their own while
-the camera circles them. Pick the mountain and press **Ride**, and the controls are yours
-from where the rider is.
+Open the project and press Play. The load screen (the boot splash) stays up while the first
+mountain builds, then the title screen: the rider cruises down on their own while the camera
+circles close in. The title draws only a small patch of the mountain in thick haze, so it is
+ready quickly (`intTitleViewCells`, `fltTitleFog` on Main); press **Ride** and the controls
+are yours from where the rider is, while the rest of the mountain streams in and the haze
+clears. Later loads (a new mountain, restart) wait with the camera up in the sky, looking
+at the clouds, so no half-built ground shows.
 
 ![The title screen: the rider cruises down behind the menu](docs/title.jpg)
 ![Carving down the mountain](docs/ride.jpg)
@@ -91,6 +94,11 @@ mountain:
   their far side (`rise_height`, `rise_drop_share` set how big the jumps get), hill height
   and roughness, frozen pools, tree cover.
 - **Snow:** `snowy`, `freeze_pools`, `snow_rock_steepness`.
+- **Trails** (on): tree-free trails winding down through the forest, in lanes of two paths
+  that split apart and join again, so there is always a quicker way through the woods.
+  `trail_spacing` (between lanes), `trail_width`, `trail_swing` and `trail_bend_length`
+  (how much and how tightly they wind), `trail_split` (how often the pair splits),
+  `trail_wobble`. Untick `trails` for unbroken forest.
 
 DownhillTerrain's README describes each setting. On the title screen, **Slope** and
 **Trees** each have a **Custom** choice that keeps this file's values; the other choices set
@@ -112,8 +120,8 @@ mountain is drawn and how many trees, from the next run), fullscreen, and every 
 ## Testing from the command line
 
 `godot --path . -- --autoplay --seconds=120` rides on autopilot (down the fall line in S
-turns, swinging round trees) with no title screen, prints the run every 5 s and quits.
-Also `--fast=N` (time scale), `--seed=N`, `--slope=0..2`, `--noclouds`, and
+turns, swinging round trees and keeping to the trails in the forest) with no title screen, prints the run every 5 s and quits.
+Also `--fast=N` (time scale), `--seed=N`, `--slope=0..3`, `--trees=0..3`, `--noclouds`, and
 `--shots=DIR --shot-every=S` (a title shot, then screenshots while riding; needs a
 display). Headless runs skip the clouds. `godot --headless --path . -s tools/menu_test.gd`
 walks the menus: title, ride, pause, options, resume, title, and a new mountain.
@@ -136,3 +144,28 @@ they could not see the scene's depth in testing, so the project uses FXAA instea
 - Terrain: `game/mountain.tres` (see *Shaping the mountain yourself*).
 - Poses: `tools/pose_shots.gd` renders the rider on the board stood, tucked, braking,
   leaning and pushing, side-on and from behind (needs a display).
+
+### Your own rider and board
+
+Select the `Main` node in `game/main.tscn`. Under **Your own models**, drop in a scene
+(`.glb`, `.gltf`, `.blend` or any `.tscn`) or a mesh for the rider and for the board.
+Leave them empty to keep the built-in ones.
+
+- Units are metres. The built-in rider is about 1.75 m tall and the board 1.55 m long.
+  Use `fltRiderScale` and `fltBoardScale` if yours come in at another size.
+- Rider origin: at the feet, between them. The board's nose points along -Z. Stood on
+  the board, a regular rider faces +X with the left foot towards the nose. A model built
+  facing -Z (most are) wants `fltRiderYaw` = -90. Goofy: +90.
+- Use `vc3RiderOffset` to nudge the rider if its origin is not at the feet (a capsule
+  mesh, for example, has its origin in the middle: offset it up by half its height).
+- Board origin: on the snow under the middle of the board, nose along -Z. Turn it with
+  `fltBoardYaw` if it points another way.
+- `fltDeckHeight`: how high the feet stand above the board's origin (0.03 m for the
+  built-in board). Raise it for a thicker board.
+- Animations: if your rider has an AnimationPlayer anywhere inside, clips named
+  `ride_idle`, `lean_left`, `lean_right`, `tuck`, `brake`, `push`, `stand_idle`,
+  `sit_idle`, `step_off`, `fall`, `sit_down`, `hop_on` and `celebrate` are played. Missing
+  ones are skipped. The full list is at the top of `game/rider_model.gd`.
+- The board tilts onto its edge. Name a child `Deck` to tilt only that part.
+- For full control, make a scene whose root uses `rider_model.gd` (or `board.gd`). It is
+  then used as it is, with no turn, scale or offset.
