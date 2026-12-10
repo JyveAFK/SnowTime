@@ -1,7 +1,8 @@
-[gd_scene load_steps=6 format=3]
+[gd_scene load_steps=7 format=3]
 
 [ext_resource type="Script" path="res://game/main.gd" id="1_main"]
 [ext_resource type="Resource" path="res://game/mountain.tres" id="2_mountain"]
+[ext_resource type="Script" path="res://addons/downhill_terrain/downhill_terrain.gd" id="3_terrain"]
 
 [sub_resource type="ProceduralSkyMaterial" id="ProceduralSkyMaterial_main"]
 sky_top_color = Color(0.32, 0.5, 0.82, 1)
@@ -42,3 +43,10 @@ shadow_bias = 0.04
 shadow_normal_bias = 1.2
 directional_shadow_max_distance = 160.0
 directional_shadow_blend_splits = true
+
+[node name="DownhillTerrain" type="Node3D" parent="."]
+script = ExtResource("3_terrain")
+start_on_ready = false
+collision = false
+keep_distance_factor = 1.5
+cache_memory_mb = 60.0

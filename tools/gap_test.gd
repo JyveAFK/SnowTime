@@ -1,7 +1,7 @@
 extends SceneTree
 ## Checks the get-up-in-a-gap after a tree crash: puts the rider among trees, crashes them,
 ## gets them up, and reports where they ended up (trees near, the way down clear).
-## godot --headless -s tools/gap_test.gd -- --trees=2
+## godot --headless -s tools/gap_test.gd -- --forest=0.62
 
 func _init() -> void:
 	await process_frame
