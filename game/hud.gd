@@ -9,6 +9,7 @@ signal resume_pressed
 signal restart_pressed
 signal new_mountain_pressed
 signal title_pressed
+signal next_mountain_pressed
 
 var bolDebugVisible := false
 
@@ -28,6 +29,20 @@ var _nodResume: Button
 var _nodSeedBox: SpinBox
 var _bolOptionsFromTitle := false
 var _nodRoot: Control
+var _nodRace: Label
+var _nodGateFlash: Label
+var _nodFinish: PanelContainer
+var _nodFinishTitle: Label
+var _dicFinishValues := {}
+var _nodFinishNext: Button
+var _arrCourseRows: Array[Control] = []
+var _nodStyleOptions: OptionButton
+var _tweenFlash: Tween
+## The finish card's numbers, in order (two to a row), with their icons (Downhill Surf's card).
+const FINISH_STATS := {
+	"total": Glyph.Kind.CLOCK, "penalty": Glyph.Kind.PENALTY, "gates": Glyph.Kind.FLAG,
+	"top": Glyph.Kind.SPEED, "crashes": Glyph.Kind.STEP_OFF, "best": Glyph.Kind.STAR,
+}
 
 
 func _ready() -> void:
@@ -81,6 +96,25 @@ func _ready() -> void:
 	vbxLoading.add_child(_nodLoadingText)
 	_nodLoading.custom_minimum_size = Vector2(460, 0)
 
+	# The race: the clock and flags at the top, a word on each flag as you pass it.
+	_nodRace = Ui.text("", 30)
+	_nodRace.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP, Control.PRESET_MODE_MINSIZE, 24)
+	_nodRace.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	_nodRace.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_nodRace.add_theme_color_override("font_outline_color", Color(0.05, 0.1, 0.2, 0.8))
+	_nodRace.add_theme_constant_override("outline_size", 6)
+	_nodRace.visible = false
+	_nodRoot.add_child(_nodRace)
+	_nodGateFlash = Ui.text("", 34)
+	_nodGateFlash.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP, Control.PRESET_MODE_MINSIZE, 120)
+	_nodGateFlash.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	_nodGateFlash.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_nodGateFlash.add_theme_constant_override("outline_size", 6)
+	_nodGateFlash.add_theme_color_override("font_outline_color", Color(0.05, 0.1, 0.2, 0.8))
+	_nodGateFlash.modulate.a = 0.0
+	_nodRoot.add_child(_nodGateFlash)
+	_build_finish()
+
 	_build_title()
 	_build_menu()
 	_nodOptions = OptionsMenu.new()
@@ -107,6 +141,16 @@ func _build_title() -> void:
 	_nodSeedBox.value_changed.connect(func(fltValue: float) -> void: GameSettings.ride_seed = int(fltValue))
 	hbxSeed.add_child(_nodSeedBox)
 	hbxSeed.add_child(Ui.button("Random", func() -> void: _nodSeedBox.value = randi() % 100000))
+	vbx.add_child(Ui.row("Play", Ui.options(["Freestyle: the endless mountain", "Slalom: weave round the flags", "Downhill race: between the gates"], GameSettings.play_mode, func(intI: int) -> void:
+		GameSettings.play_mode = intI
+		_show_course_rows()), 150.0))
+	var nodLength := Ui.row("Course", Ui.options(GameSettings.LENGTH_NAMES, GameSettings.course_length, func(intI: int) -> void: GameSettings.course_length = intI), 150.0)
+	vbx.add_child(nodLength)
+	_nodStyleOptions = Ui.options(GameSettings.SLALOM_STYLE_NAMES, GameSettings.course_style, func(intI: int) -> void: GameSettings.course_style = intI)
+	var nodStyle := Ui.row("Turns", _nodStyleOptions, 150.0)
+	vbx.add_child(nodStyle)
+	_arrCourseRows = [nodLength, nodStyle]
+	_show_course_rows()
 	vbx.add_child(Ui.row("Mountain", hbxSeed, 150.0))
 	vbx.add_child(Ui.row("Slope", Ui.options(["Gentle: long cruising runs", "Steep: proper speed", "Extreme: hold on", "Stylised: as set in mountain.tres"], GameSettings.slope, func(intI: int) -> void: GameSettings.slope = intI), 150.0))
 	vbx.add_child(Ui.row("Trees", Ui.options(["Sparse: open snowfields", "Forest: tree runs", "Dense forest: weave through", "Stylised: as set in mountain.tres"], GameSettings.trees, func(intI: int) -> void: GameSettings.trees = intI), 150.0))
@@ -134,6 +178,113 @@ func _build_title() -> void:
 	# On the left, leaving the right for the rider.
 	_nodTitle.set_anchors_and_offsets_preset(Control.PRESET_CENTER_LEFT, Control.PRESET_MODE_MINSIZE, 48)
 	_nodTitle.grow_horizontal = Control.GROW_DIRECTION_END
+
+
+## The course rows only show for Slalom and the Downhill race; the style names follow the mode.
+func _show_course_rows() -> void:
+	for nodRow in _arrCourseRows:
+		nodRow.visible = GameSettings.is_race()
+	if _nodStyleOptions != null:
+		for intI in 4:
+			_nodStyleOptions.set_item_text(intI, GameSettings.style_name(intI))
+		_nodStyleOptions.selected = GameSettings.course_style
+
+
+func _build_finish() -> void:
+	_nodFinish = Ui.card(_nodRoot, 0.8)
+	_nodFinish.mouse_filter = Control.MOUSE_FILTER_STOP
+	var vbx := _nodFinish.get_child(0) as VBoxContainer
+	_nodFinishTitle = Ui.title("Finish!", 40)
+	vbx.add_child(_nodFinishTitle)
+	var grdStats := GridContainer.new()
+	grdStats.columns = 4
+	grdStats.add_theme_constant_override("h_separation", 14)
+	grdStats.add_theme_constant_override("v_separation", 12)
+	vbx.add_child(grdStats)
+	for strKey: String in FINISH_STATS:
+		grdStats.add_child(Glyph.make(FINISH_STATS[strKey], 34.0))
+		var nodValue := Ui.text("", 26)
+		nodValue.custom_minimum_size = Vector2(150, 0)
+		_dicFinishValues[strKey] = nodValue
+		grdStats.add_child(nodValue)
+	var hbxButtons := HBoxContainer.new()
+	hbxButtons.add_theme_constant_override("separation", 12)
+	hbxButtons.alignment = BoxContainer.ALIGNMENT_CENTER
+	vbx.add_child(hbxButtons)
+	_nodFinishNext = _icon_button(Glyph.Kind.NEXT, "Next mountain", func() -> void: next_mountain_pressed.emit())
+	hbxButtons.add_child(_nodFinishNext)
+	hbxButtons.add_child(_icon_button(Glyph.Kind.REPLAY, "Again", func() -> void: restart_pressed.emit()))
+	hbxButtons.add_child(_icon_button(Glyph.Kind.HOME, "Title", func() -> void: title_pressed.emit()))
+	_nodFinish.visible = false
+	# Off to the right, so the village stays in view.
+	_nodFinish.set_anchors_and_offsets_preset(Control.PRESET_CENTER_RIGHT, Control.PRESET_MODE_MINSIZE, 48)
+	_nodFinish.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+
+
+func _icon_button(intKind: int, strText: String, cllPress: Callable) -> Button:
+	var nodButton := Ui.button(strText, cllPress, 54.0)
+	nodButton.custom_minimum_size.x = 150.0
+	var nodIcon := Glyph.make(intKind as Glyph.Kind, 26.0)
+	nodIcon.position = Vector2(10, 14)
+	nodButton.add_child(nodIcon)
+	nodButton.alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	return nodButton
+
+
+func show_finish(dicStats: Dictionary) -> void:
+	_nodFinishTitle.text = "New best!" if dicStats.get("new_best", false) and dicStats.get("best", -1.0) >= 0.0 else "Finish!"
+	_dicFinishValues.total.text = _clock(dicStats.total)
+	_dicFinishValues.penalty.text = "+%d s (%d missed)" % [int(dicStats.missed * GameSettings.MISS_PENALTY), dicStats.missed] if dicStats.missed > 0 else "clean"
+	_dicFinishValues.gates.text = "%d / %d" % [dicStats.made, dicStats.gates]
+	_dicFinishValues.top.text = "%d km/h" % int(dicStats.top_kmh)
+	_dicFinishValues.crashes.text = str(dicStats.crashes)
+	var fltBest: float = dicStats.get("best", -1.0)
+	_dicFinishValues.best.text = _clock(minf(fltBest, dicStats.total)) if fltBest >= 0.0 else "first run"
+	_nodFinish.visible = true
+	_nodFinish.modulate.a = 0.0
+	create_tween().tween_property(_nodFinish, "modulate:a", 1.0, 0.8)
+	_nodRace.visible = false
+	_focus.call_deferred(_nodFinishNext)
+
+
+func hide_finish() -> void:
+	_nodFinish.visible = false
+
+
+func is_finish_open() -> bool:
+	return _nodFinish.visible
+
+
+func update_race(nodRace: Race) -> void:
+	if nodRace.phase == Race.Phase.FINISHED:
+		_nodRace.visible = false
+		return
+	_nodRace.visible = true
+	if nodRace.phase == Race.Phase.READY:
+		_nodRace.text = "Push off (W) to start · %d flags" % nodRace.gateArray.size()
+		return
+	var strText := "%s   ·   %d / %d flags" % [_clock(nodRace.fltTime), nodRace.intMade, nodRace.gateArray.size()]
+	if nodRace.intMissed > 0:
+		strText += "   ·   +%d s" % int(nodRace.intMissed * GameSettings.MISS_PENALTY)
+	var dicGate := nodRace.next_gate()
+	if not dicGate.is_empty() and dicGate.side != 0:
+		strText += "\n%s" % ("◀ pass left of the red flag" if dicGate.side < 0 else "pass right of the blue flag ▶")
+	_nodRace.text = strText
+
+
+## A word as each flag goes by: made it, or missed it.
+func flash_gate(bolMade: bool) -> void:
+	_nodGateFlash.text = "✓" if bolMade else "Missed +%d s" % int(GameSettings.MISS_PENALTY)
+	_nodGateFlash.add_theme_color_override("font_color", Color(0.6, 1.0, 0.7) if bolMade else Color(1.0, 0.55, 0.45))
+	if _tweenFlash != null:
+		_tweenFlash.kill()
+	_nodGateFlash.modulate.a = 1.0
+	_tweenFlash = create_tween()
+	_tweenFlash.tween_property(_nodGateFlash, "modulate:a", 0.0, 1.2).set_delay(0.4)
+
+
+static func _clock(fltSeconds: float) -> String:
+	return "%d:%05.2f" % [int(fltSeconds / 60.0), fmod(fltSeconds, 60.0)]
 
 
 func _build_menu() -> void:
@@ -171,6 +322,9 @@ func show_title(bolOn: bool) -> void:
 
 func show_riding(bolOn: bool) -> void:
 	_nodDial.visible = bolOn
+	_nodRace.visible = _nodRace.visible and bolOn
+	if not bolOn:
+		_nodFinish.visible = false
 	_nodStats.visible = bolOn
 	_nodDebug.visible = bolOn and bolDebugVisible
 

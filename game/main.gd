@@ -12,7 +12,9 @@ extends Node3D
 ## slope or trees) reloads the scene and starts riding at once.
 ##
 ## Command line (after --): --autoplay (ride on autopilot, no title), --seconds=N (quit after
-## N seconds of riding, printing the run), --fast=N (time scale), --seed=N, --trees=0..3, --slope=0..3 (3 = custom),
+## N seconds of riding, printing the run), --fast=N (time scale), --seed=N, --trees=0..3, --slope=0..3 (3 = stylised),
+## --tree-style=0..3, --time=0..5 (0 = match my clock), --camera=0..4, --mode=0..2 (freestyle,
+## slalom, downhill race), --length=0..2, --style=0..3,
 ## --shots=DIR (a shot of the title, then screenshots every few seconds of riding on
 ## autopilot, with --shot-every=S; needs a display), --noclouds.
 
@@ -61,6 +63,8 @@ var nodClouds: DownhillCloudRenderer
 var nodAtmosphere: DownhillTerrainAtmosphere
 var nodHud: Hud
 var nodAudio: RideAudio
+## The race (Slalom or Downhill race), or null in Freestyle.
+var nodRace: Race
 
 var _nodFocus: Node3D
 var _nodSun: DirectionalLight3D
@@ -85,6 +89,9 @@ var _intViewCells := 5
 var _fltFogNow := -1.0
 var _fltFogTarget := 0.00005
 var _fltClockCheck := 0.0
+var _fltSinceFinish := -1.0 # Seconds since the finish line (-1: not finished).
+var _bolCardShown := false
+var _dicFinish := {}
 
 
 func _ready() -> void:
@@ -101,6 +108,18 @@ func _ready() -> void:
 			GameSettings.slope = clampi(int(strArg.trim_prefix("--slope=")), 0, GameSettings.SLOPE_NAMES.size() - 1)
 		elif strArg.begins_with("--trees="):
 			GameSettings.trees = clampi(int(strArg.trim_prefix("--trees=")), 0, GameSettings.TREES_NAMES.size() - 1)
+		elif strArg.begins_with("--mode="):
+			GameSettings.play_mode = clampi(int(strArg.trim_prefix("--mode=")), 0, GameSettings.PLAY_NAMES.size() - 1)
+		elif strArg.begins_with("--length="):
+			GameSettings.course_length = clampi(int(strArg.trim_prefix("--length=")), 0, 2)
+		elif strArg.begins_with("--style="):
+			GameSettings.course_style = clampi(int(strArg.trim_prefix("--style=")), 0, 3)
+		elif strArg.begins_with("--time="):
+			GameSettings.time_of_day = clampi(int(strArg.trim_prefix("--time=")), 0, GameSettings.TIME_NAMES.size() - 1)
+		elif strArg.begins_with("--tree-style="):
+			GameSettings.tree_style = clampi(int(strArg.trim_prefix("--tree-style=")), 0, GameSettings.TREE_STYLE_NAMES.size() - 1)
+		elif strArg.begins_with("--camera="):
+			GameSettings.camera_style = clampi(int(strArg.trim_prefix("--camera=")), 0, GameSettings.CAMERA_NAMES.size() - 1)
 		elif strArg.begins_with("--shots="):
 			_strShotsDir = strArg.trim_prefix("--shots=")
 			DirAccess.make_dir_recursive_absolute(_strShotsDir)
@@ -113,11 +132,14 @@ func _ready() -> void:
 	add_child(nodHud)
 	nodHud.ride_pressed.connect(_on_ride_pressed)
 	nodHud.resume_pressed.connect(_resume)
-	nodHud.restart_pressed.connect(func() -> void: _reload(true))
+	nodHud.restart_pressed.connect(_restart)
 	nodHud.new_mountain_pressed.connect(func() -> void:
 		GameSettings.ride_seed += 1
 		_reload(true))
 	nodHud.title_pressed.connect(_to_title)
+	nodHud.next_mountain_pressed.connect(func() -> void:
+		GameSettings.ride_seed += 1
+		_reload(true))
 	nodHud.set_loading(true, "Building the mountain…", GameSettings.first_load)
 	nodHud.show_title(false)
 	nodRider.visible = false
@@ -144,7 +166,9 @@ func _build_world() -> void:
 		resSettings.detail_height = lerpf(420.0, 620.0, clampf((resSettings.tilt_degrees - 12.0) / 15.0, 0.0, 1.0))
 	if GameSettings.trees != GameSettings.Trees.STYLISED:
 		resSettings.forest_amount = GameSettings.TREES_AMOUNT[GameSettings.trees]
-	_dicBuilt = {"seed": GameSettings.ride_seed, "slope": GameSettings.slope, "trees": GameSettings.trees, "tree_style": GameSettings.tree_style}
+	if GameSettings.is_race():
+		_set_course(resSettings)
+	_dicBuilt = _built_key()
 
 	_nodFocus = Node3D.new()
 	_nodFocus.name = "TerrainFocus"
@@ -269,6 +293,39 @@ static func _blend_look(dicA: Dictionary, dicB: Dictionary, fltF: float) -> Dict
 	return dicOut
 
 
+## What the mountain was built from: a change to any of these needs a new mountain.
+func _built_key() -> Dictionary:
+	var dicKey := {"seed": GameSettings.ride_seed, "slope": GameSettings.slope, "trees": GameSettings.trees,
+		"tree_style": GameSettings.tree_style, "mode": GameSettings.play_mode}
+	if GameSettings.is_race():
+		dicKey.length = GameSettings.course_length
+		dicKey.style = GameSettings.course_style
+	return dicKey
+
+
+## The race course on the terrain settings, from the play mode, length and style.
+## Slalom: a narrow piste on the chosen slope, swinging more as the style gets twistier.
+## Downhill race: a wide piste whose style sets the slope too, from gentle and light to wild.
+func _set_course(resSettings: DownhillTerrainSettings) -> void:
+	var intStyle := clampi(GameSettings.course_style, 0, 3)
+	resSettings.course = true
+	resSettings.course_start = Vector2.ZERO
+	if GameSettings.play_mode == GameSettings.PlayMode.SLALOM:
+		resSettings.course_length = GameSettings.SLALOM_LENGTHS[GameSettings.course_length]
+		resSettings.course_width = 34.0
+		resSettings.course_swing = [8.0, 16.0, 26.0, 36.0][intStyle]
+		resSettings.course_swing_length = [420.0, 320.0, 240.0, 180.0][intStyle]
+		resSettings.course_forest_band = 30.0
+	else:
+		resSettings.course_length = GameSettings.DOWNHILL_LENGTHS[GameSettings.course_length]
+		resSettings.course_width = 64.0
+		resSettings.course_swing = [15.0, 35.0, 60.0, 85.0][intStyle]
+		resSettings.course_swing_length = [520.0, 380.0, 280.0, 210.0][intStyle]
+		resSettings.course_forest_band = 34.0
+		resSettings.tilt_degrees = [12.0, 17.0, 22.0, 27.0][intStyle]
+		resSettings.detail_height = lerpf(420.0, 620.0, clampf((resSettings.tilt_degrees - 12.0) / 15.0, 0.0, 1.0))
+
+
 ## Time of day and weather (live), and the camera style.
 func _apply_look() -> void:
 	var dicLook := look_for(GameSettings.time_of_day)
@@ -347,7 +404,19 @@ func _on_origin_shifted(vc3Offset: Vector3) -> void:
 func _start() -> void:
 	# The mountain is ready: put the rider at the top, then the title (or straight on).
 	GameSettings.first_load = false
-	nodRider.place_at(Vector3.ZERO)
+	nodRider.bolGapAfterTree = not GameSettings.is_race() # Freestyle only
+	if GameSettings.is_race():
+		nodRace = Race.new()
+		add_child(nodRace)
+		nodRace.setup(nodTerrain, GameSettings.play_mode, GameSettings.course_style)
+		nodRace.finished.connect(_on_race_finished)
+		nodRider.cllRejoin = nodRace.rejoin
+		nodRace.gate_passed.connect(func(bolMade: bool) -> void:
+			if state == State.RIDING:
+				nodHud.flash_gate(bolMade))
+		_to_race_start()
+	else:
+		nodRider.place_at(Vector3.ZERO)
 	nodRider.visible = true
 	nodRider.bolRiding = true
 	nodCamera.snap()
@@ -366,7 +435,7 @@ func _start() -> void:
 
 func _on_ride_pressed() -> void:
 	GameSettings.save_settings()
-	if GameSettings.ride_seed != _dicBuilt.seed or GameSettings.slope != _dicBuilt.slope or GameSettings.trees != _dicBuilt.trees or GameSettings.tree_style != _dicBuilt.tree_style:
+	if _built_key() != _dicBuilt:
 		_reload(true)
 		return
 	_begin_ride()
@@ -376,6 +445,9 @@ func _begin_ride() -> void:
 	state = State.RIDING
 	nodRider.bolAutopilot = _bolAutoplay
 	nodRider.fltAutoSpeed = 16.0
+	if nodRace != null:
+		_to_race_start()
+		nodRider.fltAutoSpeed = 22.0 if GameSettings.play_mode == GameSettings.PlayMode.DOWNHILL else 10.0
 	nodRider.reset_stats()
 	if nodTerrain.view_cells != _intViewCells or nodTerrain.view_radius > 0.0:
 		nodTerrain.view_radius = 0.0
@@ -385,6 +457,54 @@ func _begin_ride() -> void:
 	nodCamera.snap()
 
 
+## Back to the top of the course: flags up, clock reset, the rider stood at the start.
+func _to_race_start() -> void:
+	nodRace.reset()
+	nodRider.place_at(nodRace.start_position())
+	nodRider.fltHeading = nodRace.start_heading()
+	nodRider.vc3Velocity = Vector3.ZERO
+	nodRider.reset_stats()
+	_fltSinceFinish = -1.0
+	_bolCardShown = false
+	nodHud.hide_finish()
+	nodCamera.snap()
+
+
+func _on_race_finished(dicStats: Dictionary) -> void:
+	_fltSinceFinish = 0.0
+	if state != State.RIDING:
+		return
+	var strKey := "%s-%d-%d-%d" % [GameSettings.PLAY_NAMES[GameSettings.play_mode], _dicBuilt.seed, GameSettings.course_length, GameSettings.course_style]
+	dicStats.best = GameSettings.best_time(strKey)
+	dicStats.new_best = GameSettings.record_time(strKey, dicStats.total)
+	dicStats.seed = _dicBuilt.seed
+	_dicFinish = dicStats
+	print("[SnowTime] finished: %.2f s + %d missed = %.2f s, %d / %d flags, top %.0f km/h, %d crashes%s" % [
+		dicStats.time, dicStats.missed, dicStats.total, dicStats.made, dicStats.gates, dicStats.top_kmh, dicStats.crashes,
+		" (new best)" if dicStats.new_best else ""])
+
+
+## After the finish: brake to a stop on the run-out in front of the village, then the card.
+func _after_finish(fltDelta: float) -> void:
+	_fltSinceFinish += fltDelta
+	if state == State.RIDING and not _bolAutoplay:
+		nodRider.bolAutopilot = false
+		var vc3To := nodRace.stop_position() - nodRider.global_position
+		var fltWant := atan2(-vc3To.x, -vc3To.z)
+		nodRider.fltInputLean = clampf(-wrapf(fltWant - nodRider.fltHeading, -PI, PI) * 1.5, -0.6, 0.6)
+		nodRider.fltInputBrake = clampf(0.25 + _fltSinceFinish * 0.25, 0.0, 1.0)
+		nodRider.fltInputPush = 0.0
+		nodRider.fltInputDrift = 0.0
+	if not _bolCardShown and (nodRider.fltSpeed < 1.0 or _fltSinceFinish > 7.0) and state == State.RIDING:
+		_bolCardShown = true
+		nodHud.show_finish(_dicFinish)
+		if _fltQuitAfter > 0.0:
+			_fltQuitAfter = nodRider.fltRideTime + 2.5 # test runs: done
+		if _strShotsDir != "":
+			get_tree().create_timer(1.6).timeout.connect(func() -> void:
+				get_viewport().get_texture().get_image().save_png("%s/finish.png" % _strShotsDir))
+
+
 func _reload(bolRide: bool) -> void:
 	GameSettings.ride_on_load = bolRide
 	GameSettings.save_settings()
@@ -392,11 +512,24 @@ func _reload(bolRide: bool) -> void:
 	get_tree().reload_current_scene()
 
 
+## Restart: a race goes back to its start at once; Freestyle builds the mountain again.
+func _restart() -> void:
+	if nodRace != null:
+		nodHud.close_menu()
+		get_tree().paused = false
+		state = State.RIDING
+		_to_race_start()
+		nodRider.bolAutopilot = _bolAutoplay
+		nodHud.show_riding(true)
+		return
+	_reload(true)
+
+
 func _pause() -> void:
 	if state != State.RIDING:
 		return
 	state = State.MENU
-	nodHud.show_menu("Mountain %d · %s slope · %s · %s · %s" % [_dicBuilt.seed, GameSettings.SLOPE_NAMES[_dicBuilt.slope],
+	nodHud.show_menu("%s · Mountain %d · %s slope · %s · %s · %s" % [GameSettings.PLAY_NAMES[_dicBuilt.mode], _dicBuilt.seed, GameSettings.SLOPE_NAMES[_dicBuilt.slope],
 		GameSettings.TREES_NAMES[_dicBuilt.trees], GameSettings.TIME_NAMES[GameSettings.time_of_day], GameSettings.WEATHER_NAMES[GameSettings.weather]])
 
 
@@ -410,6 +543,9 @@ func _resume() -> void:
 
 func _to_title() -> void:
 	nodHud.close_menu()
+	nodHud.hide_finish()
+	if nodRace != null:
+		_to_race_start()
 	state = State.TITLE
 	nodRider.bolAutopilot = true
 	nodRider.fltAutoSpeed = 9.0
@@ -449,7 +585,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			nodAudio.set_muted(not nodAudio.muted)
 		KEY_R:
 			if state == State.RIDING:
-				_reload(true)
+				_restart()
 		KEY_N:
 			if state == State.RIDING:
 				GameSettings.ride_seed += 1
@@ -490,6 +626,20 @@ func _process(fltDelta: float) -> void:
 			nodCamera.look_yaw += fltLean * 1.4 * fltDelta + _vc2LookDrag.x
 			nodCamera.look_pitch -= _vc2LookDrag.y
 	_vc2LookDrag = Vector2.ZERO
+	if nodRace != null:
+		if nodRider.bolAutopilot:
+			nodRider.bolAutoAim = true
+			nodRider.vc3AutoAim = nodRace.aim_point(nodRider.global_position)
+		nodRace.update(fltDelta, nodRider)
+		if nodRace.phase == Race.Phase.FINISHED:
+			if state == State.TITLE:
+				if nodRider.fltSpeed < 2.0 or _fltSinceFinish > 8.0:
+					_to_race_start() # the title rides the course again and again
+				else:
+					_fltSinceFinish += fltDelta
+					nodRider.fltAutoSpeed = 2.0 # slow down on the run-out
+			else:
+				_after_finish(fltDelta)
 	nodRider.step(fltDelta)
 	# The terrain's focus runs ahead of the rider, so the ground ahead is built first.
 	var fltAhead := minf(nodRider.fltSpeed * fltFocusSeconds, fltFocusMax)
@@ -508,6 +658,8 @@ func _process(fltDelta: float) -> void:
 	nodAudio.update(fltDelta, nodRider.fltSpeed if nodRider.mode == Snowboarder.Mode.RIDE else 0.0, false, 0.0, nodRider.fltSpray, nodRider.fltIce)
 	if state == State.RIDING:
 		nodHud.update_ride(nodRider)
+		if nodRace != null:
+			nodHud.update_race(nodRace)
 		if nodHud.bolDebugVisible:
 			nodHud.set_debug(_debug_text())
 		_watch(fltDelta)

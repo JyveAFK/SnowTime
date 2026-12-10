@@ -122,6 +122,34 @@ Hit a tree hard and you get up in the nearest open gap with a clear way down (a 
 one is near), instead of stuck in the thick of the forest (`bolGapAfterTree` and
 `fltGapSearch` on the Snowboarder). `tools/gap_test.gd` checks it.
 
+## Slalom and Downhill race
+
+Pick **Play** on the title screen: **Freestyle** (the endless mountain), **Slalom** or
+**Downhill race**. The two races add **Course** (short, medium, long) and **Turns**.
+
+- **Slalom:** red flags on the left of the line and blue on the right, in turn. Pass to
+  the left of each red flag and the right of each blue one, so you weave all the way down.
+  Short, medium and long are 600, 1100 and 1800 m. Turns go from Gentle (flags 30 m apart,
+  a straight piste) to Turny (19 m apart, further out, a winding piste). The slope is the
+  Slope choice.
+- **Downhill race:** pairs of flags 26 m apart across a wide piste; keep between them.
+  1.5, 3 and 5 km. Turns also set the slope: Gentle and light (12°), Rolling (17°), Twisty
+  and steep (22°), Wild (27°).
+- The clock starts at the red and white banner and stops under the chequered one. Each flag
+  missed adds 3 s. The top of the screen shows the time, the flags and which side to pass the
+  next one.
+- After the finish you brake to a stop on the flat in front of the village (chalets with
+  snow on their roofs, a clock tower, benches). The card shows your time, penalties, flags,
+  top speed, falls and your best time on that course (kept in `user://records.cfg`), with
+  **Next mountain**, **Again** and **Title**. R restarts the race straight away.
+- A chairlift runs beside the course from the village to the top: a station at each end,
+  pylons between, and chairs going round.
+- Hit a tree in a race and you get up back on the piste, level with where you fell.
+- The piste, the forest along it, the flat run-out and the cut for the lift are made by
+  DownhillTerrain's Course settings (see its README). The flags, timing, village and lift
+  are `game/race.gd`; the buildings come from Downhill Surf's `placeholders.gd`, the card's
+  icons from its `glyph.gd`.
+
 ## Options
 
 Saved to `user://settings.cfg`: master and wind volumes, camera style, detail (how far the
@@ -131,7 +159,9 @@ mountain is drawn and how many trees, from the next run), fullscreen, and every 
 
 `godot --path . -- --autoplay --seconds=120` rides on autopilot (down the fall line in S
 turns, swinging round trees and keeping to the trails in the forest) with no title screen, prints the run every 5 s and quits.
-Also `--fast=N` (time scale), `--seed=N`, `--slope=0..3`, `--trees=0..3`, `--noclouds`, and
+Also `--fast=N` (time scale), `--seed=N`, `--slope=0..3`, `--trees=0..3`, `--tree-style=0..3`,
+`--time=0..5`, `--camera=0..4`, `--mode=0..2` (freestyle, slalom, downhill race),
+`--length=0..2`, `--style=0..3`, `--noclouds`, and
 `--shots=DIR --shot-every=S` (a title shot, then screenshots while riding; needs a
 display). Headless runs skip the clouds. `godot --headless --path . -s tools/menu_test.gd`
 walks the menus: title, ride, pause, options, resume, title, and a new mountain.

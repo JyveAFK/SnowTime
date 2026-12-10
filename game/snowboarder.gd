@@ -91,6 +91,9 @@ enum Mode { RIDE, OFF }
 @export var bolGapAfterTree := true
 ## How far round the crash to look for that gap, in metres.
 @export var fltGapSearch := 60.0
+## Instead of the gap search: a function that gives the spot to get up at (scene space) and
+## the heading there, as [Vector3, float] (or [] to stay). A race puts you back on its piste.
+var cllRejoin: Callable
 ## Metres from the rider to the middle of a tree trunk that counts as a hit (plus the trunk).
 @export var fltRiderRadius := 0.35
 
@@ -102,6 +105,9 @@ const STEP_RATE := 120.0
 var nodTerrain: DownhillTerrain
 var mode := Mode.RIDE
 var bolRiding := false
+## Autopilot steers at this point (scene space) instead of S turns, when bolAutoAim is on.
+var bolAutoAim := false
+var vc3AutoAim := Vector3.ZERO
 ## Autopilot: rides itself down the fall line in gentle S turns, round the trees (title
 ## screen, demo). Any input takes over when bolAutoYields is set.
 var bolAutopilot := false
@@ -514,6 +520,18 @@ func _off(fltDt: float) -> void:
 		mode = Mode.RIDE
 		bolCrashed = false
 		var bolMoved := false
+		if _bolTreeCrash and cllRejoin.is_valid():
+			var arrSpot: Array = cllRejoin.call(global_position)
+			if not arrSpot.is_empty():
+				_set_spot(arrSpot[0])
+				var fltRejoinHeading: float = arrSpot[1]
+				fltHeading = fltRejoinHeading
+				vc3Velocity = _nose() * 2.5
+				bolPushing = true
+				_fltPushPhase = 0.0
+				_bolTreeCrash = false
+				hopped_on.emit()
+				return
 		if _bolTreeCrash and bolGapAfterTree:
 			bolMoved = _move_to_gap()
 		_bolTreeCrash = false
@@ -556,12 +574,17 @@ func _move_to_gap() -> bool:
 		fltRing += 3.0
 	if fltBest == INF:
 		return false
-	global_position = Vector3(vc3Best.x, ground_height(vc3Best.x, vc3Best.z), vc3Best.z)
+	_set_spot(vc3Best)
+	return true
+
+
+## Moves the rider (getting up) to a spot on the ground, and tells the camera.
+func _set_spot(vc3Spot: Vector3) -> void:
+	global_position = Vector3(vc3Spot.x, ground_height(vc3Spot.x, vc3Spot.z), vc3Spot.z)
 	_vc3Normal = ground_normal(global_position.x, global_position.z)
 	_vc3ShownUp = _vc3Normal
 	_place()
 	moved_to_gap.emit()
-	return true
 
 
 ## No trees within a few metres of a spot, nor along the first 18 m downhill of it.
@@ -581,8 +604,11 @@ func _autopilot(fltDelta: float) -> void:
 	_fltAutoClock += fltDelta
 	var vc3Pos := global_position
 	var vc3Down := nodTerrain.get_downhill_direction(vc3Pos.x, vc3Pos.z)
-	# Gentle S turns across the fall line.
+	# Gentle S turns across the fall line, or straight at the aim (a race course).
 	var fltWant := atan2(-vc3Down.x, -vc3Down.z) + sin(_fltAutoClock * 0.45) * 0.55
+	if bolAutoAim:
+		var vc3To := vc3AutoAim - vc3Pos
+		fltWant = atan2(-vc3To.x, -vc3To.z)
 	# Look ahead for trees and swing away from them.
 	var vc3Ahead := vc3Pos + _nose() * 9.0
 	var fltAvoid := 0.0
@@ -594,7 +620,7 @@ func _autopilot(fltDelta: float) -> void:
 	# In the trees, keep to a trail if there is one near: lean towards the side where the
 	# trail's middle is closer.
 	var resSettings := nodTerrain.settings
-	if resSettings.trails and fltAvoid != 0.0:
+	if resSettings.trails and fltAvoid != 0.0 and not bolAutoAim:
 		var vc3Side := _nose().cross(Vector3.UP) * 5.0
 		var vc3L := nodTerrain.to_world(vc3Ahead - vc3Side)
 		var vc3R := nodTerrain.to_world(vc3Ahead + vc3Side)
