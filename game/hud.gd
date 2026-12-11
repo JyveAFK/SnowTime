@@ -38,6 +38,7 @@ var _nodFinishNext: Button
 var _arrCourseRows: Array[Control] = []
 var _nodStyleOptions: OptionButton
 var _tweenFlash: Tween
+var _nodMinimap: Minimap
 ## The finish card's numbers, in order (two to a row), with their icons (Downhill Surf's card).
 const FINISH_STATS := {
 	"total": Glyph.Kind.CLOCK, "penalty": Glyph.Kind.PENALTY, "gates": Glyph.Kind.FLAG,
@@ -171,7 +172,7 @@ func _build_title() -> void:
 		nodQuit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		hbxButtons.add_child(nodQuit)
 	vbx.add_child(hbxButtons)
-	vbx.add_child(Ui.text("Lean A / D · Brake S or Space (carves tighter) · W push off, or tuck when moving\nHold Ctrl to drift · C camera · Esc menu · R restart · N new mountain", 15))
+	vbx.add_child(Ui.text("Lean A / D · Brake S or Space (carves tighter) · W push off, or tuck when moving\nShift jump · Hold Ctrl to drift · C camera · Esc menu · R restart · N new mountain", 15))
 	_nodTitle.custom_minimum_size = Vector2(620, 0)
 	# On the left, leaving the right for the rider.
 	_nodTitle.set_anchors_and_offsets_preset(Control.PRESET_CENTER_LEFT, Control.PRESET_MODE_MINSIZE, 48)
@@ -242,6 +243,8 @@ func show_finish(dicStats: Dictionary) -> void:
 	_nodFinish.modulate.a = 0.0
 	create_tween().tween_property(_nodFinish, "modulate:a", 1.0, 0.8)
 	_nodRace.visible = false
+	if _nodMinimap != null:
+		_nodMinimap.visible = false
 	_focus.call_deferred(_nodFinishNext)
 
 
@@ -318,8 +321,26 @@ func show_title(bolOn: bool) -> void:
 		_focus.call_deferred(_nodRide)
 
 
+## The race map, in the top right corner (shown while riding).
+func add_minimap(nodMap: Minimap) -> void:
+	_nodMinimap = nodMap
+	_nodRoot.add_child(nodMap)
+	var vc2Size := nodMap.custom_minimum_size
+	nodMap.anchor_left = 1.0
+	nodMap.anchor_right = 1.0
+	nodMap.anchor_top = 0.0
+	nodMap.anchor_bottom = 0.0
+	nodMap.offset_left = -24.0 - vc2Size.x
+	nodMap.offset_right = -24.0
+	nodMap.offset_top = 24.0
+	nodMap.offset_bottom = 24.0 + vc2Size.y
+	nodMap.visible = _nodDial.visible
+
+
 func show_riding(bolOn: bool) -> void:
 	_nodDial.visible = bolOn
+	if _nodMinimap != null:
+		_nodMinimap.visible = bolOn
 	_nodRace.visible = _nodRace.visible and bolOn
 	if not bolOn:
 		_nodFinish.visible = false

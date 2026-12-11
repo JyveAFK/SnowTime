@@ -49,6 +49,38 @@ enum State { LOADING, TITLE, RIDING, MENU }
 @export var fltBoardScale := 1.0
 ## How high the rider's feet stand above the board's origin.
 @export var fltDeckHeight := 0.03
+@export_group("Slalom")
+## Metres between flags along the course, and how far each flag stands from the line (the
+## course style scales both: see Race.STYLE_*). Further apart and closer in is easier and
+## faster; closer together and further out is harder and slower.
+@export_range(10.0, 80.0, 0.5, "suffix:m") var fltSlalomSpacing := 26.0
+@export_range(1.0, 15.0, 0.1, "suffix:m") var fltSlalomOffset := 5.5
+## Flag size: 1 = a real slalom gate (a 2.4 m pole).
+@export_range(0.5, 4.0, 0.05) var fltSlalomFlagSize := 1.4
+@export_group("Downhill race")
+## The gap between a gate's two flags, and metres between gates (the course style scales both).
+@export_range(6.0, 60.0, 0.5, "suffix:m") var fltGateWidth := 26.0
+@export_range(30.0, 300.0, 1.0, "suffix:m") var fltGateSpacing := 100.0
+## Flag size: 1 = a real gate (a 2.4 m pole). Bigger reads better from far off.
+@export_range(0.5, 5.0, 0.05) var fltDownhillFlagSize := 2.2
+@export_group("Race start and finish")
+## The village round the finish: how far past the finish line its middle is, and its radius.
+@export_range(0.0, 200.0, 1.0, "suffix:m") var fltVillageAhead := 30.0
+@export_range(40.0, 200.0, 1.0, "suffix:m") var fltVillageRadius := 80.0
+## The top-down map in the corner (Slalom and Downhill race): on or off, and how many metres
+## from its middle to its rim (the downhill race shows fltMinimapDownhillScale times further).
+@export var bolMinimap := true
+@export_range(40.0, 600.0, 5.0, "suffix:m") var fltMinimapRange := 140.0
+@export_range(1.0, 4.0, 0.1) var fltMinimapDownhillScale := 2.4
+@export_group("Chairlifts")
+## Lifts are built round the rider within this many metres: the course's lift and its village
+## lift in a race, and the lifts across the mountain everywhere (turn those on, and set how
+## many, in game/mountain.tres: the Lifts group).
+@export_range(300.0, 5000.0, 50.0, "suffix:m") var fltLiftRadius := 1800.0
+## Seconds a chair takes per metre, metres between chairs, and pylon height.
+@export var fltChairSpeed := 2.6
+@export var fltChairSpacing := 24.0
+@export var fltPylonHeight := 11.0
 @export_group("")
 ## How far ahead of the rider the terrain's focus runs, in seconds of travel (capped).
 @export var fltFocusSeconds := 2.5
@@ -66,6 +98,8 @@ var nodHud: Hud
 var nodAudio: RideAudio
 ## The race (Slalom or Downhill race), or null in Freestyle.
 var nodRace: Race
+var nodLifts: Lifts
+var nodMinimap: Minimap
 
 var _nodFocus: Node3D
 var _nodSun: DirectionalLight3D
@@ -410,6 +444,14 @@ func _start() -> void:
 	nodRider.bolGapAfterTree = not GameSettings.is_race() # Freestyle only
 	if GameSettings.is_race():
 		nodRace = Race.new()
+		nodRace.fltSlalomSpacing = fltSlalomSpacing
+		nodRace.fltSlalomOffset = fltSlalomOffset
+		nodRace.fltSlalomFlagSize = fltSlalomFlagSize
+		nodRace.fltGateWidth = fltGateWidth
+		nodRace.fltGateSpacing = fltGateSpacing
+		nodRace.fltDownhillFlagSize = fltDownhillFlagSize
+		nodRace.fltVillageAhead = fltVillageAhead
+		nodRace.fltVillageRadius = fltVillageRadius
 		add_child(nodRace)
 		nodRace.setup(nodTerrain, GameSettings.play_mode, GameSettings.course_style)
 		nodRace.finished.connect(_on_race_finished)
@@ -417,9 +459,23 @@ func _start() -> void:
 		nodRace.gate_passed.connect(func(bolMade: bool) -> void:
 			if state == State.RIDING:
 				nodHud.flash_gate(bolMade))
+		if bolMinimap:
+			nodMinimap = Minimap.new()
+			nodMinimap.nodRace = nodRace
+			nodMinimap.nodRider = nodRider
+			nodMinimap.fltRange = fltMinimapRange * (fltMinimapDownhillScale if GameSettings.play_mode == GameSettings.PlayMode.DOWNHILL else 1.0)
+			nodHud.add_minimap(nodMinimap)
 		_to_race_start()
 	else:
 		nodRider.place_at(Vector3.ZERO)
+	nodLifts = Lifts.new()
+	nodLifts.fltBuildRadius = fltLiftRadius
+	nodLifts.fltChairSpeed = fltChairSpeed
+	nodLifts.fltChairSpacing = fltChairSpacing
+	nodLifts.fltPylonHeight = fltPylonHeight
+	add_child(nodLifts)
+	nodLifts.setup(nodTerrain)
+	nodLifts.fill(nodRider.global_position)
 	nodRider.visible = true
 	nodRider.bolRiding = true
 	nodCamera.snap()
@@ -466,6 +522,7 @@ func _to_race_start() -> void:
 	nodRider.place_at(nodRace.start_position())
 	nodRider.fltHeading = nodRace.start_heading()
 	nodRider.vc3Velocity = Vector3.ZERO
+	nodRider.bolHeld = true # stood still on the start's flat until W
 	nodRider.reset_stats()
 	_fltSinceFinish = -1.0
 	_bolCardShown = false
@@ -625,6 +682,8 @@ func _process(fltDelta: float) -> void:
 		nodRider.fltInputBrake = clampf(Input.get_action_strength("brake"), 0.0, 1.0)
 		nodRider.fltInputPush = clampf(Input.get_action_strength("push"), 0.0, 1.0)
 		nodRider.fltInputDrift = clampf(Input.get_action_strength("drift"), 0.0, 1.0)
+		if Input.is_action_just_pressed("jump"):
+			nodRider.bolInputJump = true
 		if nodRider.mode == Snowboarder.Mode.OFF:
 			nodCamera.look_yaw += fltLean * 1.4 * fltDelta + _vc2LookDrag.x
 			nodCamera.look_pitch -= _vc2LookDrag.y
@@ -644,6 +703,8 @@ func _process(fltDelta: float) -> void:
 			else:
 				_after_finish(fltDelta)
 	nodRider.step(fltDelta)
+	if nodLifts != null:
+		nodLifts.update(fltDelta, nodRider.global_position)
 	# The terrain's focus runs ahead of the rider, so the ground ahead is built first.
 	var fltAhead := minf(nodRider.fltSpeed * fltFocusSeconds, fltFocusMax)
 	_nodFocus.global_position = nodRider.global_position + nodRider.travel_direction() * fltAhead

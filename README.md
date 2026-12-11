@@ -19,6 +19,7 @@ at the clouds, so no half-built ground shows.
 | Lean (steer) | A / D, arrow keys, left stick (how far you push it) |
 | Brake (and carve tighter) | S, Down, Space, pad A / right trigger |
 | Push off (slow) / tuck (fast) | W, Up, pad X |
+| Jump | Shift, pad B |
 | Drift (hold) | Ctrl, pad LB / RB |
 | Camera: close / wide in tight turns / very close / tight / far and high | C, pad Y |
 | Menu | Esc, pad Start |
@@ -60,7 +61,10 @@ comes from Downhill Surf's longboard:
   hit a wall. Snow friction (`fltSnowFriction`) slows you on the flat.
 - **Air.** When the ground falls away faster than gravity can pull you down (a ledge drop,
   the far side of a rise, a crest at speed) you fly, and land on whatever is below. A little
-  lean spins you in the air.
+  lean spins you in the air. Shift hops a small jump (`fltJumpSpeed`, about a metre).
+- **Sliding backwards.** After a knock off a tree, say: the board swings round to face the
+  way you're going (`fltFaceForwardRate`, after `fltFaceForwardDelay`). Lean and it swings
+  round at once, the way you lean.
 - **Falls.** Landing very hard (`fltCrashImpact`), landing far off your line of travel, or
   hitting a tree trunk fast (`fltTreeCrashSpeed`) puts you down in the snow. W gets you up
   again. A glancing knock off a trunk just slows you. Stop for a few seconds with nothing
@@ -147,26 +151,50 @@ Pick **Play** on the title screen: **Freestyle** (the endless mountain), **Slalo
 
 - **Slalom:** red flags on the left of the line and blue on the right, in turn. Pass to
   the left of each red flag and the right of each blue one, so you weave all the way down.
-  Short, medium and long are 600, 1100 and 1800 m. Turns go from Gentle (flags 30 m apart,
-  a straight piste) to Turny (19 m apart, further out, a winding piste). The slope is the
-  Slope choice.
-- **Downhill race:** pairs of flags 26 m apart across a wide piste; keep between them.
+  Short, medium and long are 600, 1100 and 1800 m. Turns go from Gentle (flags further
+  apart, a straight piste) to Turny (closer, further out, a winding piste). The slope is
+  the Slope choice.
+- **Downhill race:** pairs of flags (gates) across a wide piste; keep between them.
   1.5, 3 and 5 km. Turns also set the slope: Gentle and light (12°), Rolling (17°), Twisty
   and steep (22°), Wild (27°).
-- The clock starts at the red and white banner and stops under the chequered one. Each flag
+- You wait, stood still on a flat start, until you push off with W. The clock starts at the
+  red and white banner and stops under the chequered one. Each flag
   missed adds 3 s. The top of the screen shows the time, the flags and which side to pass the
-  next one.
-- After the finish you brake to a stop on the flat in front of the village (chalets with
-  snow on their roofs, a clock tower, benches). The card shows your time, penalties, flags,
+  next one. A map in the top right corner turns with you: the piste, the flags, the next one
+  ringed, and an arrow on its rim when the next flag is further off.
+![Slalom: the flags down the piste and the map in the corner](docs/slalom_map.jpg)
+![The village in a ring round the finish](docs/village.jpg)
+
+- The village rings the finish: chalets with snow on their roofs in a circle round it, open
+  up the course so you ride in through the gap, a clock tower and benches inside. You brake
+  to a stop in the middle. The card shows your time, penalties, flags,
   top speed, falls and your best time on that course (kept in `user://records.cfg`), with
   **Next mountain**, **Again** and **Title**. R restarts the race straight away.
-- A chairlift runs beside the course from the village to the top: a station at each end,
-  pylons between, and chairs going round.
+- A chairlift runs beside the course from the village to the top, and another from the
+  village up the other side. More lifts cross the mountain, over the piste too (`lifts` in
+  `game/mountain.tres`, also in Freestyle).
 - Hit a tree in a race and you get up back on the piste, level with where you fell.
 - The piste, the forest along it, the flat run-out and the cut for the lift are made by
   DownhillTerrain's Course settings (see its README). The flags, timing, village and lift
-  are `game/race.gd`; the buildings come from Downhill Surf's `placeholders.gd`, the card's
+  are `game/race.gd`, the lifts `game/lifts.gd` and `game/chairlift.gd`; the buildings come from Downhill Surf's `placeholders.gd`, the card's
   icons from its `glyph.gd`.
+
+### Race settings (Main, in the inspector)
+
+Select Main in `game/main.tscn`:
+
+- **Slalom:** `fltSlalomSpacing` (metres between flags), `fltSlalomOffset` (how far each
+  flag stands from the line) and `fltSlalomFlagSize`. Further apart and closer in is easier
+  and faster; closer together and further out is harder and slower.
+- **Downhill race:** `fltGateWidth` (the gap between a gate's two flags), `fltGateSpacing`
+  (metres between gates) and `fltDownhillFlagSize` (1 = a real gate; 2.2 reads from far).
+- The course style (Turns) scales the spacing, offset and gate width a little each way
+  (`Race.STYLE_*` in `game/race.gd`).
+- **Race start and finish:** the village's `fltVillageAhead` and `fltVillageRadius`, and the
+  map: `bolMinimap` (off hides it), `fltMinimapRange`, `fltMinimapDownhillScale`.
+- **Chairlifts:** how far round the rider they are built (`fltLiftRadius`), chair speed and
+  spacing, pylon height. How many lifts cross the mountain, how long and at what angle is
+  the Lifts group in `game/mountain.tres`.
 
 ## Options
 
@@ -183,6 +211,8 @@ Also `--fast=N` (time scale), `--seed=N`, `--slope=0..3`, `--forest=0..1` (fores
 `--shots=DIR --shot-every=S` (a title shot, then screenshots while riding; needs a
 display). Headless runs skip the clouds. `godot --headless --path . -s tools/menu_test.gd`
 walks the menus: title, ride, pause, options, resume, title, and a new mountain.
+`godot --headless --path . -s tools/ride_test.gd` checks the race start wait, a jump and
+the swing round from going backwards.
 
 ## Clouds and anti-aliasing
 

@@ -149,6 +149,31 @@ everything does. These notes are the reasons and the checks.
 - `--trees` became `--forest=F` for tests. Checked: menu test, gap test, and a run with a
   CylinderMesh as `tree_mesh` ("your tree_mesh").
 
+## Round 5 (owner's next-build list)
+
+- Race start: the rider stands still (`Snowboarder.bolHeld`) on a flat pad until W. The pad
+  is new in DownhillTerrain: `course_start_flat`.
+- Snow glare: `snow_roughness`, `snow_shine`, `ice_roughness` in DownhillTerrain's Snow
+  group (0.9, 0.22, 0.22; the shader had 0.8, 0.35, 0.12).
+- Slalom and downhill flag settings, the village and the map are exports on Main (groups
+  Slalom, Downhill race, Race start and finish). Race no longer has its own exports, since
+  it is made in code. The old per-style arrays became one value times `Race.STYLE_*`.
+- Flags are bigger (1.4 slalom, 2.2 downhill) and a little self-lit, so they read in haze.
+- Minimap: `game/minimap.gd`, drawn in code, top right, rider facing up.
+- Backwards: after `fltFaceForwardDelay` going backwards the board swings round at
+  `fltFaceForwardRate`, with the edge grip nearly off so it slides round on its base.
+  Leaning swings it at once. Set the rate to 0 to ride switch instead.
+- Shift jump: `fltJumpSpeed` 4.5 m/s, about 1.06 m high (ride_test).
+- Village: a ring (two rows) round a point 30 m past the finish, gap facing up the course.
+  Chalets skip the piste and lift lines.
+- Lifts: `game/chairlift.gd` builds one; `game/lifts.gd` keeps them built round the rider.
+  DownhillTerrain gives them: the course lift, a village lift (`course_village_lift`), and
+  the Lifts group (one per `lift_spacing` square, `lift_chance`), with the trees cut
+  under each (`lift_clear`, `keep_clear`). Pylons step off the piste and grow where the
+  ground rises between them.
+- Checked: headless slalom and downhill runs (no errors; 5 to 8 lifts round the start),
+  menu test, ride test.
+
 ## Known, not done
 
 - The terrain's rises drop away very steeply on their far side (it was made for flying over,

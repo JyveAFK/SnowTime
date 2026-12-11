@@ -1,7 +1,7 @@
 class_name Race
 extends Node3D
-## Slalom and Downhill race: the flags, the start and finish banners, the village at the end
-## and the chairlift, all placed along DownhillTerrain's course (its Course settings group),
+## Slalom and Downhill race: the flags, the start and finish banners and the village round
+## the finish, all placed along DownhillTerrain's course (its Course settings group),
 ## and the timing: the clock starts at the start banner and stops at the finish; every flag
 ## missed adds GameSettings.MISS_PENALTY seconds.
 ##
@@ -9,6 +9,10 @@ extends Node3D
 ## each on its outside: pass to the left of a red flag and to the right of a blue one, so you
 ## weave left and right all the way down. Downhill race: pairs of flags (a gate) across a wide
 ## piste; pass between them.
+##
+## The flag spacing, offsets, gate width and flag size come from Main's "Slalom" and
+## "Downhill race" groups in the inspector; the course style scales them (STYLE_*).
+## The chairlifts are game/lifts.gd's.
 ##
 ## Everything is built in scene space when the course is ready and the node sits in the
 ## terrain's shift group, so it moves with the floating origin. The course itself is kept in
@@ -25,15 +29,27 @@ const RED := Color(0.86, 0.12, 0.1)
 const BLUE := Color(0.1, 0.3, 0.86)
 const GREY := Color(0.55, 0.57, 0.6)
 
-## Metres between flags (along the course) and how far each sits from the line, per style.
-@export var slalomSpacingArray: Array[float] = [30.0, 26.0, 22.0, 19.0]
-@export var slalomOffsetArray: Array[float] = [4.5, 5.5, 6.5, 7.5]
-@export var downhillSpacingArray: Array[float] = [120.0, 100.0, 85.0, 70.0]
-## Half the gap between a downhill gate's two flags.
-@export var fltGateHalf := 13.0
-## Seconds a lift chair takes per metre, and metres between chairs.
-@export var fltChairSpeed := 2.6
-@export var fltChairSpacing := 24.0
+## How the course style (0 gentle .. 3 wild) scales the inspector's numbers: slalom flag
+## spacing and offset, downhill gate spacing and width.
+const STYLE_SLALOM_SPACING := [1.2, 1.0, 0.85, 0.72]
+const STYLE_SLALOM_OFFSET := [0.8, 1.0, 1.2, 1.4]
+const STYLE_GATE_SPACING := [1.2, 1.0, 0.85, 0.7]
+const STYLE_GATE_WIDTH := [1.2, 1.0, 0.9, 0.8]
+
+## Slalom: metres between flags along the course, and how far each flag sits from the line.
+## Further apart and closer in is easier and faster; closer together and further out is
+## harder and slower.
+var fltSlalomSpacing := 26.0
+var fltSlalomOffset := 5.5
+## Downhill race: the gap between a gate's two flags, and metres between gates.
+var fltGateWidth := 26.0
+var fltGateSpacing := 100.0
+## Flag size (1 = a real gate's: a 2.4 m pole, a 1.1 m pennant).
+var fltSlalomFlagSize := 1.4
+var fltDownhillFlagSize := 2.2
+## The village round the finish: how far past the finish line its middle is, and its radius.
+var fltVillageAhead := 30.0
+var fltVillageRadius := 80.0
 
 var phase := Phase.READY
 var intMode := GameSettings.PlayMode.SLALOM
@@ -47,12 +63,9 @@ var _vc2PointArray := PackedVector2Array()
 var _intFinish := 0
 var _fltIndex := 0.0 # Where the rider is along the course, in points (fractional).
 var _intNextGate := 0
+var _fltGateHalf := 13.0
 var _matFlag: StandardMaterial3D
 var _matProps: StandardMaterial3D
-var _nodChairs: MultiMeshInstance3D
-var _vc3CableArray: Array[PackedVector3Array] = [] # up and down, scene space at build time
-var _fltCableLength: Array[float] = []
-var _fltChairClock := 0.0
 var _vc3StopPoint := Vector3.ZERO # world
 var _fltLastRide := 0.0 # The rider's own clock at the last update (the race runs on it).
 
@@ -76,7 +89,6 @@ func setup(nodTerrainIn: DownhillTerrain, intModeIn: int, intStyle: int) -> void
 	_build_banner(START_INDEX, 1.0, false)
 	_build_banner(_intFinish, 1.6, true)
 	_build_village()
-	_build_lift()
 	print("[SnowTime] %s course: %.1f km, %d flags, finish %.0f m down" % [GameSettings.PLAY_NAMES[intMode],
 		float(_intFinish) * 8.0 / 1000.0, gateArray.size(),
 		resSettings.height(_vc2PointArray[0].x, _vc2PointArray[0].y) - resSettings.height(_vc2PointArray[_intFinish].x, _vc2PointArray[_intFinish].y)])
@@ -135,6 +147,16 @@ func next_gate() -> Dictionary:
 	return gateArray[_intNextGate] if _intNextGate < gateArray.size() else {}
 
 
+## The course's points (world x, z), every 8 m from the start through the run-out.
+func course_points() -> PackedVector2Array:
+	return _vc2PointArray
+
+
+## Where the rider is along the course, in points (fractional).
+func course_index() -> float:
+	return _fltIndex
+
+
 ## A point to steer at (scene space), for the autopilot: down the line, round the flags.
 func aim_point(vc3RiderScene: Vector3) -> Vector3:
 	var fltAhead := 4.0 if intMode == GameSettings.PlayMode.SLALOM else 5.0
@@ -150,7 +172,6 @@ func aim_point(vc3RiderScene: Vector3) -> Vector3:
 ## Call every frame with the rider: follows them down the course, checks the flags, runs the
 ## clock and calls the finish.
 func update(fltDelta: float, nodRider: Snowboarder) -> void:
-	_move_chairs(fltDelta)
 	# The clock runs on the rider's simulated time, so a slow frame can't add time unfairly.
 	var fltSim := maxf(nodRider.fltRideTime - _fltLastRide, 0.0)
 	_fltLastRide = nodRider.fltRideTime
@@ -170,7 +191,7 @@ func update(fltDelta: float, nodRider: Snowboarder) -> void:
 		var fltAcross: float = (vc2Pos - dicGate.centre).dot(dicGate.across)
 		var bolMade: bool
 		if dicGate.side == 0:
-			bolMade = absf(fltAcross) < fltGateHalf
+			bolMade = absf(fltAcross) < _fltGateHalf
 		else:
 			# Round the outside of the flag.
 			bolMade = (fltAcross - float(dicGate.side) * dicGate.offset) * float(dicGate.side) > 0.0
@@ -227,41 +248,47 @@ func _across(intI: int) -> Vector2:
 
 func _build_gates(intStyle: int) -> void:
 	gateArray.clear()
+	intStyle = clampi(intStyle, 0, 3)
 	var bolSlalom := intMode == GameSettings.PlayMode.SLALOM
-	var fltSpacing: float = (slalomSpacingArray if bolSlalom else downhillSpacingArray)[clampi(intStyle, 0, 3)]
-	var fltOffset: float = slalomOffsetArray[clampi(intStyle, 0, 3)]
+	var fltSpacing: float = fltSlalomSpacing * STYLE_SLALOM_SPACING[intStyle] if bolSlalom else fltGateSpacing * STYLE_GATE_SPACING[intStyle]
+	var fltOffset: float = fltSlalomOffset * STYLE_SLALOM_OFFSET[intStyle]
+	_fltGateHalf = fltGateWidth * STYLE_GATE_WIDTH[intStyle] * 0.5
+	var fltSize := fltSlalomFlagSize if bolSlalom else fltDownhillFlagSize
 	var intStep := maxi(int(round(fltSpacing / 8.0)), 2)
 	var intI := START_INDEX + intStep + 2
 	var intK := 0
 	while intI < _intFinish - 4:
 		var vc2Across := _across(intI)
 		var dicGate := {"index": intI, "centre": _vc2PointArray[intI], "across": vc2Across, "result": 0,
-			"side": 0, "offset": 0.0, "colour": RED if intK % 2 == 0 else BLUE, "nodes": []}
+			"side": 0, "offset": 0.0, "half": _fltGateHalf, "colour": RED if intK % 2 == 0 else BLUE, "nodes": []}
 		if bolSlalom:
 			# Red on the left, blue on the right, in turn.
 			dicGate.side = -1 if intK % 2 == 0 else 1
 			dicGate.offset = fltOffset
-			dicGate.nodes.append(_flag(dicGate.centre + vc2Across * float(dicGate.side) * fltOffset, dicGate.colour, vc2Across))
+			dicGate.nodes.append(_flag(dicGate.centre + vc2Across * float(dicGate.side) * fltOffset, dicGate.colour, vc2Across, fltSize))
 		else:
-			dicGate.nodes.append(_flag(dicGate.centre - vc2Across * fltGateHalf, dicGate.colour, vc2Across))
-			dicGate.nodes.append(_flag(dicGate.centre + vc2Across * fltGateHalf, dicGate.colour, -vc2Across))
+			dicGate.nodes.append(_flag(dicGate.centre - vc2Across * _fltGateHalf, dicGate.colour, vc2Across, fltSize))
+			dicGate.nodes.append(_flag(dicGate.centre + vc2Across * _fltGateHalf, dicGate.colour, -vc2Across, fltSize))
 		gateArray.append(dicGate)
 		intI += intStep
 		intK += 1
 
 
 ## One flag: a pole with a pennant, standing at a world spot, the pennant out towards `vc2Out`.
-func _flag(vc2World: Vector2, colFlag: Color, vc2Out: Vector2) -> MeshInstance3D:
+func _flag(vc2World: Vector2, colFlag: Color, vc2Out: Vector2, fltSize: float) -> MeshInstance3D:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	# Bigger than real gates, so they read from the far camera.
-	Placeholders.box(st, Transform3D(Basis(), Vector3(0, 1.2, 0)), Vector3(0.07, 2.4, 0.07), Color(0.95, 0.95, 0.95))
-	Placeholders.box(st, Transform3D(Basis(), Vector3(0.55, 1.95, 0)), Vector3(1.1, 0.8, 0.03), Color.WHITE)
+	# fltSize 1 = a real gate; bigger reads better from the far camera.
+	var fltPole := 0.07 * maxf(fltSize, 1.0)
+	Placeholders.box(st, Transform3D(Basis(), Vector3(0, 1.2, 0) * fltSize), Vector3(fltPole, 2.4 * fltSize, fltPole), Color(0.95, 0.95, 0.95))
+	Placeholders.box(st, Transform3D(Basis(), Vector3(0.55, 1.95, 0) * fltSize), Vector3(1.1 * fltSize, 0.8 * fltSize, 0.03 * maxf(fltSize, 1.0)), Color.WHITE)
 	st.generate_normals()
 	var nodFlag := MeshInstance3D.new()
 	nodFlag.mesh = st.commit()
 	var resMat := _matFlag.duplicate() as StandardMaterial3D
 	resMat.albedo_color = colFlag
+	resMat.emission_enabled = true
+	resMat.emission = colFlag * 0.35
 	nodFlag.material_override = resMat
 	nodFlag.position = _scene(vc2World)
 	# The pennant (along local +X) points away from the line.
@@ -273,7 +300,9 @@ func _flag(vc2World: Vector2, colFlag: Color, vc2Out: Vector2) -> MeshInstance3D
 func _colour_gate(dicGate: Dictionary) -> void:
 	var colShow: Color = dicGate.colour if dicGate.result >= 0 else GREY
 	for nodFlag: MeshInstance3D in dicGate.nodes:
-		(nodFlag.material_override as StandardMaterial3D).albedo_color = colShow
+		var resMat := nodFlag.material_override as StandardMaterial3D
+		resMat.albedo_color = colShow
+		resMat.emission = colShow * (0.35 if dicGate.result >= 0 else 0.0)
 
 
 ## Two posts and a banner across the course: the start, or the (bigger, chequered) finish.
@@ -310,171 +339,62 @@ func _build_banner(intI: int, fltScale: float, bolFinish: bool) -> void:
 	add_child(nodBanner)
 
 
-## The village on the run-out after the finish: chalets with snow on their roofs in an arc
-## facing back up the course, a clock tower in the middle, benches, and the lift's bottom
-## station (from Downhill Surf's town pieces, dressed for snow).
+## The village round the finish: chalets with snow on their roofs in a ring round the finish
+## area, open up the course so you ride in through the gap, a second ring behind, a clock
+## tower and benches inside (from Downhill Surf's town pieces, dressed for snow). Any spot on
+## a lift's line or the piste is left free.
 func _build_village() -> void:
 	var resSettings := nodTerrain.settings
-	var vc2From := _vc2PointArray[_intFinish]
-	var vc2Dir := (_vc2PointArray[_vc2PointArray.size() - 1] - vc2From).normalized()
+	var vc2Finish := _vc2PointArray[_intFinish]
+	var vc2Dir := (_vc2PointArray[_vc2PointArray.size() - 1] - vc2Finish).normalized()
 	var vc2Side := Vector2(-vc2Dir.y, vc2Dir.x)
-	var fltRunout := resSettings.course_runout
-	var vc2Stop := vc2From + vc2Dir * fltRunout * 0.45
+	var vc2Centre := vc2Finish + vc2Dir * fltVillageAhead
+	# You stop a little past the middle.
+	var vc2Stop := vc2Centre + vc2Dir * fltVillageRadius * 0.2
 	_vc3StopPoint = Vector3(vc2Stop.x, resSettings.height(vc2Stop.x, vc2Stop.y), vc2Stop.y)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = resSettings.seed + 77
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var vc3Origin := _scene(vc2Stop)
-	var fltFace := atan2(vc2Dir.y, -vc2Dir.x) + PI * 0.5 # buildings' fronts (+Z) face back up
+	var vc3Origin := _scene(vc2Centre)
 	var colSnow := Color(0.92, 0.94, 0.98)
 	var arrWalls := [Color(0.55, 0.38, 0.24), Color(0.62, 0.45, 0.3), Color(0.92, 0.88, 0.8), Color(0.72, 0.5, 0.34)]
 	var intCount := 0
-	# Two arcs of chalets beyond the stop point, a lane down the middle.
-	for intRow in 2:
-		var fltBack := 55.0 + float(intRow) * 30.0
-		var fltAcross := -105.0
-		while fltAcross <= 105.0:
-			if absf(fltAcross) < 16.0:
-				fltAcross += 18.0
-				continue
-			var vc2Spot := vc2Stop + vc2Dir * (fltBack + absf(fltAcross) * -0.18 + rng.randf_range(-4.0, 4.0)) + vc2Side * (fltAcross + rng.randf_range(-3.0, 3.0))
-			var vc3Spot := _scene(vc2Spot) - vc3Origin
+	# Angle 0 is straight on down the run-out; the gap (where the course comes in) is at PI.
+	var fltGap := deg_to_rad(48.0)
+	for intRing in 2:
+		var fltR := fltVillageRadius + float(intRing) * 30.0
+		var fltA := -PI + fltGap + (0.0 if intRing == 0 else 0.12)
+		while fltA < PI - fltGap:
+			var vc2Out := vc2Dir * cos(fltA) + vc2Side * sin(fltA)
+			var vc2Spot := vc2Centre + vc2Out * (fltR + rng.randf_range(-4.0, 4.0))
 			var vc3Size := Vector3(rng.randf_range(8.0, 12.0), rng.randf_range(4.5, 7.0), rng.randf_range(7.0, 10.0))
-			var fltYaw := fltFace + atan2(fltAcross, 120.0) * 0.6 + rng.randf_range(-0.1, 0.1)
-			Placeholders.house(st, Transform3D(Basis(Vector3.UP, fltYaw), vc3Spot + Vector3(0, -0.3, 0)), vc3Size,
-				rng.randf_range(2.6, 3.8), arrWalls[rng.randi() % arrWalls.size()], colSnow, true)
-			intCount += 1
-			fltAcross += rng.randf_range(20.0, 28.0)
-	# Benches along the front, facing up the course.
-	for intB in 6:
-		var vc2B := vc2Stop + vc2Dir * 38.0 + vc2Side * (-50.0 + 20.0 * float(intB))
-		Placeholders.bench(st, Transform3D(Basis(Vector3.UP, fltFace), _scene(vc2B) - vc3Origin))
+			if resSettings.lift_distance(vc2Spot.x, vc2Spot.y) > 14.0 and resSettings.course_distance(vc2Spot.x, vc2Spot.y) > resSettings.course_width * 0.5 + 8.0:
+				# Fronts (+Z) face the middle.
+				var fltYaw := atan2(-vc2Out.x, -vc2Out.y) + rng.randf_range(-0.08, 0.08)
+				var vc3Spot := _scene(vc2Spot) - vc3Origin
+				Placeholders.house(st, Transform3D(Basis(Vector3.UP, fltYaw), vc3Spot + Vector3(0, -0.3, 0)), vc3Size,
+					rng.randf_range(2.6, 3.8), arrWalls[rng.randi() % arrWalls.size()], colSnow, true)
+				intCount += 1
+			fltA += (vc3Size.x + rng.randf_range(7.0, 12.0)) / fltR
+	# Benches inside the ring, facing the middle.
+	for intB in 8:
+		var fltA := -PI + fltGap + (TAU - 2.0 * fltGap) * (float(intB) + 0.5) / 8.0
+		var vc2Out := vc2Dir * cos(fltA) + vc2Side * sin(fltA)
+		var vc2B := vc2Centre + vc2Out * (fltVillageRadius - 16.0)
+		Placeholders.bench(st, Transform3D(Basis(Vector3.UP, atan2(-vc2Out.x, -vc2Out.y)), _scene(vc2B) - vc3Origin))
 	st.generate_normals()
 	var nodHouses := MeshInstance3D.new()
 	nodHouses.mesh = st.commit()
 	nodHouses.material_override = _matProps
 	nodHouses.position = vc3Origin
 	add_child(nodHouses)
+	# The clock tower inside the ring, off to one side of where you stop, facing the finish.
+	var vc2TowerOut := (vc2Dir * 0.5 + vc2Side * 0.87).normalized()
 	var nodTower := MeshInstance3D.new()
 	nodTower.mesh = Placeholders.clock_tower()
 	nodTower.material_override = _matProps
-	nodTower.position = _scene(vc2Stop + vc2Dir * 95.0, -0.4)
-	nodTower.rotation.y = fltFace
+	nodTower.position = _scene(vc2Centre + vc2TowerOut * fltVillageRadius * 0.6, -0.4)
+	nodTower.rotation.y = atan2(-vc2TowerOut.x, -vc2TowerOut.y)
 	add_child(nodTower)
-	print("[SnowTime] village: %d chalets and a clock tower" % intCount)
-
-
-## The chairlift: a station at each end, pylons between, two cables, and chairs going round.
-func _build_lift() -> void:
-	var vc2EndArray := nodTerrain.settings.get_lift_ends()
-	if vc2EndArray.size() < 2:
-		return
-	var vc2A := vc2EndArray[0]
-	var vc2B := vc2EndArray[1]
-	var vc2Dir := (vc2B - vc2A).normalized()
-	var vc2Side := Vector2(-vc2Dir.y, vc2Dir.x)
-	var fltLength := vc2A.distance_to(vc2B)
-	var intSpans := maxi(int(ceil(fltLength / 75.0)), 2)
-	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var fltYaw := atan2(-vc2Dir.y, vc2Dir.x) # local +X along the lift
-	var colSteel := Color(0.42, 0.45, 0.5)
-	var colWheel := Color(0.25, 0.27, 0.3)
-	var vc3TopArray := PackedVector3Array() # cable heights along the middle
-	for intI in intSpans + 1:
-		var vc2P := vc2A.lerp(vc2B, float(intI) / float(intSpans))
-		var vc3P := _scene(vc2P)
-		var bolStation := intI == 0 or intI == intSpans
-		var fltH := 4.5 if bolStation else 11.0
-		var bsis := Basis(Vector3.UP, fltYaw)
-		if bolStation:
-			# A hut with a roof over the bull wheel.
-			Placeholders.house(st, Transform3D(bsis, vc3P + Vector3(0, -0.3, 0)), Vector3(9.0, 3.6, 7.0), 1.8, Color(0.6, 0.42, 0.28), Color(0.92, 0.94, 0.98), false)
-			Placeholders.box(st, Transform3D(bsis, vc3P + Vector3(0, fltH + 0.9, 0)), Vector3(1.0, 0.3, 4.6), colWheel)
-		else:
-			Placeholders.box(st, Transform3D(bsis, vc3P + Vector3(0, fltH * 0.5 - 0.5, 0)), Vector3(0.7, fltH + 1.0, 0.7), colSteel)
-			Placeholders.box(st, Transform3D(bsis, vc3P + Vector3(0, fltH, 0)), Vector3(0.5, 0.4, 5.0), colSteel)
-		vc3TopArray.append(vc3P + Vector3(0, fltH + (0.8 if bolStation else 0.0), 0))
-	# Cables: thin boxes between the pylon tops, 2 m each side of the middle.
-	_vc3CableArray.clear()
-	_fltCableLength.clear()
-	for fltSide: float in [-2.0, 2.0]:
-		var vc3Off := Vector3(vc2Side.x, 0.0, vc2Side.y) * fltSide
-		var vc3LineArray := PackedVector3Array()
-		var fltTotal := 0.0
-		for intI in vc3TopArray.size():
-			vc3LineArray.append(vc3TopArray[intI] + vc3Off)
-			if intI > 0:
-				var vc3From := vc3LineArray[intI - 1]
-				var vc3To := vc3LineArray[intI]
-				var vc3Mid := (vc3From + vc3To) * 0.5
-				var fltLen := vc3From.distance_to(vc3To)
-				fltTotal += fltLen
-				var vc3Fwd := (vc3To - vc3From).normalized()
-				var vc3Right := vc3Fwd.cross(Vector3.UP).normalized()
-				var vc3Up := vc3Right.cross(vc3Fwd)
-				Placeholders.box(st, Transform3D(Basis(vc3Right, vc3Up, -vc3Fwd), vc3Mid), Vector3(0.06, 0.06, fltLen), Color(0.15, 0.15, 0.17))
-		# Up one side (bottom to top), down the other.
-		if fltSide > 0.0:
-			var vc3Rev := PackedVector3Array()
-			for intI in range(vc3LineArray.size() - 1, -1, -1):
-				vc3Rev.append(vc3LineArray[intI])
-			vc3LineArray = vc3Rev
-		_vc3CableArray.append(vc3LineArray)
-		_fltCableLength.append(fltTotal)
-	st.generate_normals()
-	var nodLift := MeshInstance3D.new()
-	nodLift.mesh = st.commit()
-	nodLift.material_override = _matProps
-	add_child(nodLift)
-	# The chairs.
-	var stChair := SurfaceTool.new()
-	stChair.begin(Mesh.PRIMITIVE_TRIANGLES)
-	Placeholders.box(stChair, Transform3D(Basis(), Vector3(0, -0.9, 0)), Vector3(0.06, 1.8, 0.06), colSteel)
-	Placeholders.box(stChair, Transform3D(Basis(), Vector3(0, -1.85, 0.1)), Vector3(1.9, 0.1, 0.6), Color(0.2, 0.32, 0.55))
-	Placeholders.box(stChair, Transform3D(Basis(), Vector3(0, -1.5, -0.2)), Vector3(1.9, 0.6, 0.08), Color(0.2, 0.32, 0.55))
-	Placeholders.box(stChair, Transform3D(Basis(), Vector3(0, -1.45, 0.45)), Vector3(1.9, 0.05, 0.05), colSteel)
-	stChair.generate_normals()
-	var resMulti := MultiMesh.new()
-	resMulti.transform_format = MultiMesh.TRANSFORM_3D
-	resMulti.mesh = stChair.commit()
-	var intChairs := 0
-	for fltLen in _fltCableLength:
-		intChairs += int(fltLen / fltChairSpacing)
-	resMulti.instance_count = intChairs
-	_nodChairs = MultiMeshInstance3D.new()
-	_nodChairs.multimesh = resMulti
-	_nodChairs.material_override = _matProps
-	add_child(_nodChairs)
-	_move_chairs(0.0)
-	print("[SnowTime] lift: %.0f m, %d pylons, %d chairs" % [fltLength, intSpans - 1, intChairs])
-
-
-## Chairs ride up one cable and down the other, evenly spaced, round and round.
-func _move_chairs(fltDelta: float) -> void:
-	if _nodChairs == null:
-		return
-	_fltChairClock += fltDelta * fltChairSpeed
-	var resMulti := _nodChairs.multimesh
-	var intK := 0
-	for intLine in _vc3CableArray.size():
-		var vc3LineArray := _vc3CableArray[intLine]
-		var fltLen: float = _fltCableLength[intLine]
-		var intN := int(fltLen / fltChairSpacing)
-		for intC in intN:
-			if intK >= resMulti.instance_count:
-				return
-			var fltD := fmod(_fltChairClock + float(intC) * fltChairSpacing, fltLen)
-			# Walk the cable to that distance.
-			var intSeg := 0
-			while intSeg < vc3LineArray.size() - 2 and fltD > vc3LineArray[intSeg].distance_to(vc3LineArray[intSeg + 1]):
-				fltD -= vc3LineArray[intSeg].distance_to(vc3LineArray[intSeg + 1])
-				intSeg += 1
-			var vc3From := vc3LineArray[intSeg]
-			var vc3To := vc3LineArray[intSeg + 1]
-			var vc3At := vc3From.lerp(vc3To, clampf(fltD / maxf(vc3From.distance_to(vc3To), 0.01), 0.0, 1.0))
-			var vc3Fwd := Vector3(vc3To.x - vc3From.x, 0.0, vc3To.z - vc3From.z).normalized()
-			# The chair hangs straight down and faces the way it goes.
-			resMulti.set_instance_transform(intK, Transform3D(Basis.looking_at(vc3Fwd, Vector3.UP), vc3At))
-			intK += 1
+	print("[SnowTime] village: %d chalets in a ring round the finish and a clock tower" % intCount)

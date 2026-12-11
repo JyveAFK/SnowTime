@@ -20,6 +20,9 @@ extends Node3D
 ## rise, crests at speed): then you fly, and land on whatever is below. Land very hard, or hit
 ## a tree fast, and you go down in the snow: W gets you up. Stop for a while with no input and
 ## the rider steps off to take in the view (W hops back on).
+##
+## Shift hops a small jump. Sliding backwards (after a knock off a tree, say), the board swings
+## round to face the way you're going; lean to swing it round your way, straight away.
 
 signal crashed
 ## Moved to an open gap after a crash into the trees (`bolGapAfterTree`).
@@ -45,6 +48,8 @@ enum Mode { RIDE, OFF }
 ## Below this speed (m/s) W pushes; above it W tucks.
 @export var fltPushSpeed := 4.5
 @export var fltMaxSpeed := 45.0
+## Speed (m/s) up off the snow when you jump (Shift). 4.5 is about a metre high.
+@export var fltJumpSpeed := 4.5
 
 @export_group("Lean and steering")
 ## Furthest lean (radians).
@@ -65,6 +70,11 @@ enum Mode { RIDE, OFF }
 @export var fltBrakeCarveSteer := 0.6
 ## How far (radians) the board swings sideways to scrub speed at full brake.
 @export var fltBrakeSkid := 0.9
+## Sliding backwards: how fast the board swings round to face the way you're going (radians
+## per second; 0 = never, ride switch), and after how many seconds going backwards. Leaning
+## swings it round at once, the way you lean.
+@export var fltFaceForwardRate := 3.4
+@export var fltFaceForwardDelay := 0.35
 
 @export_group("Drift and slide")
 ## Slide angle (radians) at full drift: snow (Downhill Surf's ice setting) and ice.
@@ -118,6 +128,10 @@ var fltInputLean := 0.0
 var fltInputBrake := 0.0
 var fltInputPush := 0.0
 var fltInputDrift := 0.0
+## Set to jump at the next step on the snow (it clears itself).
+var bolInputJump := false
+## Held at a race start: stood still until W (push) is pressed.
+var bolHeld := false
 
 var vc3Velocity := Vector3.ZERO
 ## Radians: the board's nose points along -Z turned by this about +Y.
@@ -163,6 +177,10 @@ var _nodBoard: Board
 var _sprayArray: Array[SnowSpray] = []
 var _fltWind := 0.0
 var _fltGridStep := 2.0
+var _fltBackTime := 0.0
+var _fltJumpCool := 0.0
+## True while the board swings round from going backwards.
+var bolSwinging := false
 
 
 @export_group("Your own models")
@@ -209,6 +227,9 @@ func place_at(vc3Spot: Vector3) -> void:
 	bolCrashed = false
 	fltDrift = 0.0
 	fltSlip = 0.0
+	bolSwinging = false
+	_fltBackTime = 0.0
+	bolInputJump = false
 	_vc3Normal = ground_normal(global_position.x, global_position.z)
 	_vc3ShownUp = _vc3Normal
 	reset_stats()
@@ -302,6 +323,28 @@ func _physics(fltDt: float) -> void:
 	if bolAirborne:
 		_air(fltDt, vc3Pos)
 		return
+	_fltJumpCool -= fltDt
+	if bolHeld:
+		# Waiting at the start: still, on the snow, until W.
+		vc3Velocity = Vector3.ZERO
+		fltSpeed = 0.0
+		fltSpray = 0.0
+		_fltStill = 0.0
+		global_position.y = ground_height(vc3Pos.x, vc3Pos.z)
+		if fltInputPush > 0.1:
+			bolHeld = false
+		else:
+			bolInputJump = false
+			return
+	if bolInputJump:
+		bolInputJump = false
+		if _fltJumpCool <= 0.0:
+			_fltJumpCool = 0.6
+			vc3Velocity += _vc3Normal * fltJumpSpeed
+			global_position = vc3Pos + _vc3Normal * 0.05
+			bolAirborne = true
+			fltAirTime = 0.0
+			return
 	var vc3N := _vc3Normal
 	var vc3Gravity := Vector3(0.0, -GRAVITY, 0.0)
 	var vc3Along := vc3Gravity - vc3N * vc3Gravity.dot(vc3N) # gravity along the ground
@@ -370,6 +413,21 @@ func _physics(fltDt: float) -> void:
 		# Slow: twist the board round on the spot.
 		fltRate += fltInputLean * 1.4 * (1.0 - fltSpeed / fltPivotSpeed)
 	fltTurnRate = clampf(fltRate, -fltMaxTurnRate, fltMaxTurnRate) * fltDir
+	# Going backwards: swing round to face the way you're going (lean picks the way round).
+	_fltBackTime = _fltBackTime + fltDt if fltFwd < -1.0 and fltSpeed > 1.5 else 0.0
+	var bolLeanSwing := _fltBackTime > 0.0 and absf(fltInputLean) > 0.2 and not bolAutopilot
+	bolSwinging = fltFaceForwardRate > 0.0 and (bolSwinging or _fltBackTime > fltFaceForwardDelay or bolLeanSwing) and fltSpeed > 1.0
+	if bolSwinging:
+		var vc3Flat := Vector3(vc3Velocity.x, 0.0, vc3Velocity.z)
+		var fltWant := atan2(-vc3Flat.x, -vc3Flat.z)
+		var fltOff := wrapf(fltWant - fltHeading, -PI, PI)
+		if absf(fltOff) < 0.15:
+			bolSwinging = false
+		else:
+			var fltWay := signf(fltOff)
+			if bolLeanSwing or absf(fltInputLean) > 0.2:
+				fltWay = -signf(fltInputLean) # lean right turns right (the heading goes down)
+			fltTurnRate = -fltWay * fltFaceForwardRate
 	fltHeading -= fltTurnRate * fltDt
 
 	# The edge grips: sideways speed dies away, mostly turned back into the run when carving.
@@ -379,6 +437,8 @@ func _physics(fltDt: float) -> void:
 	fltFwd = vc3Velocity.dot(vc3Nose)
 	fltSide = vc3Velocity.dot(vc3Right)
 	var fltEdge := fltEdgeGrip * (1.0 + 1.4 * fltCarve) * lerpf(1.0, fltIceGrip, fltIce) * (1.0 - 0.55 * fltDrift)
+	if bolSwinging:
+		fltEdge *= 0.08 # sliding round flat on the base
 	var fltSideNew := fltSide * exp(-fltDt * fltEdge)
 	var fltKeep := fltCarveKeep * (1.0 - 0.6 * fltCarve) * (1.0 - 0.5 * fltDrift)
 	var fltLost := absf(fltSide) - absf(fltSideNew)
