@@ -15,3 +15,4 @@ roughness_curve = SubResource("Curve_5wopy")
 detail_height = 500.0
 snowy = true
 trails = true
+lifts = true

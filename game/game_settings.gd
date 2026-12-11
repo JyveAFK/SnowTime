@@ -39,7 +39,7 @@ const MISS_PENALTY := 3.0
 ## Actions the player can rebind, with their names on the options screen.
 const ACTIONS := {
 	"lean_left": "Lean left", "lean_right": "Lean right", "brake": "Brake",
-	"push": "Push off / tuck", "drift": "Drift (hold)", "camera": "Change camera", "pause": "Menu",
+	"push": "Push off / tuck", "jump": "Jump", "drift": "Drift (hold)", "camera": "Change camera", "pause": "Menu",
 }
 const BUSES := ["Wind"]
 const PATH := "user://settings.cfg"
@@ -73,6 +73,7 @@ func _ready() -> void:
 	_add_action("camera", [KEY_C], [JOY_BUTTON_Y])
 	_add_action("pause", [KEY_ESCAPE], [JOY_BUTTON_START])
 	_add_action("drift", [KEY_CTRL], [JOY_BUTTON_LEFT_SHOULDER, JOY_BUTTON_RIGHT_SHOULDER])
+	_add_action("jump", [KEY_SHIFT], [JOY_BUTTON_B])
 	for a in ACTIONS:
 		_default_events[a] = InputMap.action_get_events(a).duplicate()
 	_make_buses()
