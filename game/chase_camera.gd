@@ -81,12 +81,12 @@ func follow(delta: float) -> void:
 	_tight_side = lerpf(_tight_side, signf(rider.fltTurnRate), 1.0 - exp(-delta * 1.5))
 	var close_in := style == Style.VERY_CLOSE
 	var heels := style == Style.TIGHT
-	var far := style == Style.FAR
-	var dist := (very_close_distance if close_in else (tight_distance if heels else (far_distance if far else distance))) + 3.5 * _tight
-	var h := very_close_height if close_in else (tight_height if heels else (far_height if far else height))
+	var is_far := style == Style.FAR
+	var dist := (very_close_distance if close_in else (tight_distance if heels else (far_distance if is_far else distance))) + 3.5 * _tight
+	var h := very_close_height if close_in else (tight_height if heels else (far_height if is_far else height))
 	var pos := rider.global_position
 	var want := pos - _travel * dist + side * (_tight_side * 2.5 * _tight) + Vector3(0, h + 2.2 * _tight, 0)
-	var ahead_d := (look_ahead * 0.8 if close_in else (look_ahead * 2.2 if heels else (far_look_ahead if far else look_ahead))) + 6.0 * _tight
+	var ahead_d := (look_ahead * 0.8 if close_in else (look_ahead * 2.2 if heels else (far_look_ahead if is_far else look_ahead))) + 6.0 * _tight
 	var ahead := pos + _travel * ahead_d
 	ahead.y = terrain.get_height(ahead.x, ahead.z)
 	var look := pos.lerp(ahead, 0.5 if close_in else 0.55) + Vector3(0, 0.9 if close_in else 0.75, 0)
@@ -129,7 +129,7 @@ func follow(delta: float) -> void:
 	rotate_object_local(Vector3.FORWARD, -_roll)
 	var t := clampf((rider.fltSpeed - 6.0) / 14.0, 0.0, 1.0)
 	var fov_target := very_close_fov if close_in else base_fov + speed_fov * t + 6.0 * _tight
-	if far:
+	if is_far:
 		fov_target = far_fov + speed_fov * 0.5 * t
 	if heels:
 		fov_target = tight_fov + speed_fov * 0.5 * t + 6.0 * _tight

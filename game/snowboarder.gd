@@ -21,7 +21,7 @@ extends Node3D
 ## a tree fast, and you go down in the snow: W gets you up. Stop for a while with no input and
 ## the rider steps off to take in the view (W hops back on).
 ##
-## Shift hops a small jump. Sliding backwards (after a knock off a tree, say), the board swings
+## Space hops a small jump. Sliding backwards (after a knock off a tree, say), the board swings
 ## round to face the way you're going; lean to swing it round your way, straight away.
 
 signal crashed
@@ -48,7 +48,7 @@ enum Mode { RIDE, OFF }
 ## Below this speed (m/s) W pushes; above it W tucks.
 @export var fltPushSpeed := 4.5
 @export var fltMaxSpeed := 45.0
-## Speed (m/s) up off the snow when you jump (Shift). 4.5 is about a metre high.
+## Speed (m/s) up off the snow when you jump (Space). 4.5 is about a metre high.
 @export var fltJumpSpeed := 4.5
 
 @export_group("Lean and steering")
@@ -94,6 +94,12 @@ enum Mode { RIDE, OFF }
 @export var fltCrashImpact := 11.0
 ## Hitting a tree faster than this (m/s) puts you down.
 @export var fltTreeCrashSpeed := 7.0
+## Leaving the lip of a snow ramp: this much speed (m/s) up off it as well (at 54 km/h; less
+## when slower), as if the kicker threw you, since the ground the board follows rounds the lip
+## off. 0 = just the ramp's shape.
+@export var fltRampPop := 3.5
+## Hitting a rock faster than this (m/s) puts you down. Jump over them, or ride round.
+@export var fltRockCrashSpeed := 6.0
 ## Seconds stopped, with no input, before the rider steps off to take in the view.
 @export var fltStepOffAfter := 4.0
 ## After hitting a tree, get up in the nearest open gap in the trees (a trail if one is
@@ -166,11 +172,11 @@ var _fltLeanVel := 0.0
 var _fltPushPhase := 0.0
 var _bolPushWas := false
 var _bolTreeCrash := false
+var _bolCreviceCrash := false
 var _fltStill := 0.0
 var _fltStepAccum := 0.0
 var _fltStartY := 0.0
 var _fltAutoClock := 0.0
-var _fltAutoSide := 1.0
 var _nodLean: Node3D
 var _nodModel: RiderModel
 var _nodBoard: Board
@@ -466,6 +472,8 @@ func _physics(fltDt: float) -> void:
 		bolAirborne = true
 		fltAirTime = 0.0
 		global_position = vc3Next
+		if fltRampPop > 0.0 and nodTerrain.get_ramp(vc3Pos.x, vc3Pos.z) > 0.3:
+			vc3Velocity += vc3N * fltRampPop * clampf(fltSpeed / 15.0, 0.4, 1.3)
 	else:
 		vc3Next.y = fltGround
 		global_position = vc3Next
@@ -476,6 +484,10 @@ func _physics(fltDt: float) -> void:
 			vc3Velocity = vc3Velocity.normalized() * fltKeepSpeed
 		_vc3Normal = vc3NewN
 	_trees()
+	if mode == Mode.RIDE:
+		_rocks()
+	if mode == Mode.RIDE:
+		_crevice()
 	fltSpeed = vc3Velocity.length()
 	fltTopSpeed = maxf(fltTopSpeed, fltSpeed)
 	# Stopped, with nothing pressed, for a while: step off and take in the view.
@@ -503,6 +515,7 @@ func _air(fltDt: float, vc3Pos: Vector3) -> void:
 	var fltGround := ground_height(vc3Next.x, vc3Next.z)
 	if vc3Next.y > fltGround:
 		global_position = vc3Next
+		_rocks()
 		return
 	# Landing: the speed into the ground is lost, the rest carries on along it.
 	vc3Next.y = fltGround
@@ -546,6 +559,42 @@ func _trees() -> void:
 			vc3Velocity *= 0.8
 
 
+## Rocks: bump off them, or go down if you hit one hard. Over the top of one (jumping) is fine.
+func _rocks() -> void:
+	var vc3Pos := global_position
+	for vc4Rock in nodTerrain.get_rocks_near(vc3Pos.x, vc3Pos.z, fltRiderRadius + 0.5):
+		var fltReach := vc4Rock.z + fltRiderRadius
+		var vc2Away := Vector2(vc3Pos.x - vc4Rock.x, vc3Pos.z - vc4Rock.y)
+		var fltDist := vc2Away.length()
+		if fltDist >= fltReach:
+			continue
+		# The rock stands about 0.6 of its height out of the snow.
+		var fltTop := ground_height(vc4Rock.x, vc4Rock.y) + vc4Rock.w * 0.55
+		if vc3Pos.y > fltTop:
+			continue
+		vc2Away = vc2Away / fltDist if fltDist > 0.001 else Vector2(1.0, 0.0)
+		var vc3Away := Vector3(vc2Away.x, 0.0, vc2Away.y)
+		global_position = Vector3(vc4Rock.x, vc3Pos.y, vc4Rock.y) + vc3Away * fltReach
+		if not bolAirborne:
+			global_position.y = ground_height(global_position.x, global_position.z)
+		var fltInto := -vc3Velocity.dot(vc3Away)
+		if fltInto > fltRockCrashSpeed:
+			_crash("hit a rock at %.0f km/h" % (fltInto * 3.6))
+			_bolTreeCrash = true # get up clear of it, as after a tree
+			return
+		if fltInto > 0.0:
+			vc3Velocity += vc3Away * fltInto * 1.3 # a glancing knock off the stone
+			vc3Velocity *= 0.75
+
+
+## Riding into a crevice (not over it): down you go, and you get up beside it.
+func _crevice() -> void:
+	var vc3Pos := global_position
+	if nodTerrain.get_crevice(vc3Pos.x, vc3Pos.z) > 0.6:
+		_crash("fell into a crevice")
+		_bolCreviceCrash = true
+
+
 func _crash(strWhy: String) -> void:
 	strCrashReason = strWhy
 	intCrashes += 1
@@ -580,7 +629,7 @@ func _off(fltDt: float) -> void:
 		mode = Mode.RIDE
 		bolCrashed = false
 		var bolMoved := false
-		if _bolTreeCrash and cllRejoin.is_valid():
+		if (_bolTreeCrash or _bolCreviceCrash) and cllRejoin.is_valid():
 			var arrSpot: Array = cllRejoin.call(global_position)
 			if not arrSpot.is_empty():
 				_set_spot(arrSpot[0])
@@ -590,11 +639,17 @@ func _off(fltDt: float) -> void:
 				bolPushing = true
 				_fltPushPhase = 0.0
 				_bolTreeCrash = false
+				_bolCreviceCrash = false
 				hopped_on.emit()
 				return
-		if _bolTreeCrash and bolGapAfterTree:
+		if (_bolTreeCrash and bolGapAfterTree) or _bolCreviceCrash:
 			bolMoved = _move_to_gap()
+			if not bolMoved and _bolCreviceCrash:
+				# No clear spot found: climb out on the uphill side.
+				var vc3Up := -nodTerrain.get_downhill_direction(global_position.x, global_position.z)
+				_set_spot(global_position + vc3Up * 12.0)
 		_bolTreeCrash = false
+		_bolCreviceCrash = false
 		var vc3Down := nodTerrain.get_downhill_direction(global_position.x, global_position.z)
 		var fltDownHeading := atan2(-vc3Down.x, -vc3Down.z)
 		fltHeading = fltDownHeading if bolMoved else lerp_angle(fltHeading, fltDownHeading, 0.6)
@@ -647,13 +702,18 @@ func _set_spot(vc3Spot: Vector3) -> void:
 	moved_to_gap.emit()
 
 
-## No trees within a few metres of a spot, nor along the first 18 m downhill of it.
+## No trees, rocks or crevices within a few metres of a spot, nor along the first 18 m downhill of it.
 func _clear_way(vc3Spot: Vector3, vc3Down: Vector3) -> bool:
-	if not nodTerrain.get_trees_near(vc3Spot.x, vc3Spot.z, 4.0).is_empty():
-		return false
-	for fltAhead: float in [7.0, 14.0]:
+	for fltAhead: float in [0.0, 7.0, 14.0]:
 		var vc3Ahead := vc3Spot + vc3Down * fltAhead
 		if not nodTerrain.get_trees_near(vc3Ahead.x, vc3Ahead.z, 4.0).is_empty():
+			return false
+		if not nodTerrain.get_rocks_near(vc3Ahead.x, vc3Ahead.z, 3.0).is_empty():
+			return false
+	# Crevices are narrow: look every 2 m down the way.
+	for intStep in 9:
+		var vc3Ahead := vc3Spot + vc3Down * (2.0 * float(intStep))
+		if nodTerrain.get_crevice(vc3Ahead.x, vc3Ahead.z) > 0.0:
 			return false
 	return true
 
@@ -677,6 +737,20 @@ func _autopilot(fltDelta: float) -> void:
 		var fltAcross := vc3To.dot(_nose().cross(Vector3.UP))
 		var fltClose := 1.0 - clampf(vc3To.length() / 14.0, 0.0, 1.0)
 		fltAvoid -= signf(fltAcross + 0.001) * fltClose
+	# Rocks: further ahead the faster you go (they are low, so there's less warning).
+	var fltRockLook := maxf(fltSpeed * 0.9, 8.0)
+	for fltAt: float in [fltRockLook * 0.5, fltRockLook]:
+		var vc3Look := vc3Pos + _nose() * fltAt
+		for vc4Rock in nodTerrain.get_rocks_near(vc3Look.x, vc3Look.z, fltAt * 0.25 + 2.0):
+			var vc3To := Vector3(vc4Rock.x - vc3Pos.x, 0.0, vc4Rock.y - vc3Pos.z)
+			var fltAcross := vc3To.dot(_nose().cross(Vector3.UP))
+			var fltClose := 1.0 - clampf(vc3To.length() / (fltRockLook * 1.4), 0.0, 1.0)
+			fltAvoid -= signf(fltAcross + 0.001) * fltClose * 1.5
+	# A crevice just ahead: jump it.
+	if not bolAirborne and fltSpeed > 7.0:
+		var vc3Hop := vc3Pos + vc3Velocity.normalized() * clampf(fltSpeed * 0.3, 3.0, 8.0)
+		if nodTerrain.get_crevice(vc3Hop.x, vc3Hop.z) > 0.2:
+			bolInputJump = true
 	# In the trees, keep to a trail if there is one near: lean towards the side where the
 	# trail's middle is closer.
 	var resSettings := nodTerrain.settings
