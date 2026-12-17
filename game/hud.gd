@@ -172,7 +172,7 @@ func _build_title() -> void:
 		nodQuit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		hbxButtons.add_child(nodQuit)
 	vbx.add_child(hbxButtons)
-	vbx.add_child(Ui.text("Lean A / D · Brake S or Space (carves tighter) · W push off, or tuck when moving\nShift jump · Hold Ctrl to drift · C camera · Esc menu · R restart · N new mountain", 15))
+	vbx.add_child(Ui.text("Lean A / D · Brake S (carves tighter) · W push off, or tuck when moving\nSpace jump · Hold Ctrl to drift · C camera · Esc menu · R restart · N new mountain", 15))
 	_nodTitle.custom_minimum_size = Vector2(620, 0)
 	# On the left, leaving the right for the rider.
 	_nodTitle.set_anchors_and_offsets_preset(Control.PRESET_CENTER_LEFT, Control.PRESET_MODE_MINSIZE, 48)

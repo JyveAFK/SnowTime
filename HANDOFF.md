@@ -174,6 +174,42 @@ everything does. These notes are the reasons and the checks.
 - Checked: headless slalom and downhill runs (no errors; 5 to 8 lifts round the start),
   menu test, ride test.
 
+## Build 6 (16 Dec, owner's next-build list)
+
+- Controls: jump is Space (was Shift), and Space is off brake. Saved keys carry a version
+  (`CONTROLS_VERSION` in game_settings.gd); older saved keys are skipped once so the new
+  defaults take over. Nothing is on Shift now.
+- Editor warnings fixed: integer division in `apply_detail`, unused `_fltAutoSide`, `far`
+  renamed `is_far` in the chase camera, `intMode` cast with `as`, unused params prefixed `_`.
+- Side trees: `fltPisteTreeMargin` (10 m) on Main sets DownhillTerrain's new
+  `course_tree_margin`, so the trees and the forest band start that far past the piste edge.
+- Ramps, crevices, rocks: made in DownhillTerrain (see its HANDOFF). On in `mountain.tres`.
+  Rocks and crevices are turned off in races unless `bolRocksAndCrevicesInRaces`.
+  The rider: `_rocks()` (on the ground and in the air; over the top is fine),
+  `_crevice()` (crash when on the ground over the slot), and getting up after either moves to
+  a clear spot (`_clear_way` checks trees, rocks and crevices). A crevice always moves you.
+- Ramp pop: the board follows a softened ground, which rounds the lip off, so a ramp alone
+  barely lifted you (0.15 m/s up at 59 km/h). `fltRampPop` adds 3.5 m/s (scaled by speed)
+  along the ground normal when you leave the ground on a ramp. Test: 1.5 to 2.0 s of air, 3 to 5 m
+  over the snow, from 50 km/h (it varies with the frame timing).
+- Course ramps: Main puts them halfway between two flags (`intSlalomRampEvery`,
+  `intDownhillRampEvery`), working out the gate places the same way `Race._build_gates`
+  does. Keep the two in step if the gate placing changes.
+- Tracks (owner unsure what works; chosen here): thin grooves laid on the snow along the
+  racing line, as if three riders went before. `Race.racing_line()`: slalom passes 1.6 m
+  outside each flag, eased between flags with a cosine; downhill cuts to the inside of bends
+  (smoothed curvature, inside the gates). Strips are SurfaceTool triangle strips, 120 m each,
+  `game/tracks.gdshader` (pulled towards the camera so they never sink, fade by distance).
+- Autopilot: looks further ahead for rocks the faster it goes, and jumps crevices.
+- Getting up after a crevice: `_clear_way` looks for crevices every 2 m down the way (at 7 m
+  steps it could step over one and ride straight back in). No clear spot: 12 m uphill.
+- Tracks: grooves alone were too faint from the chase camera, so a wide, soft band of
+  scraped snow (2.6 m, a little shiny) lies under them and shows 1.6 times as far.
+- Checked: `tools/feature_ride_test.gd` (ramp 1.5 s air; slow into a crevice: down, up 12.7 m
+  away and clear; jumping it at 55 km/h: clear; rock at 40 km/h: down), freestyle autopilot
+  600 s at 5x (9.7 km, 1 crash), slalom and downhill autoplay finish with no crashes,
+  ride test, menu test.
+
 ## Known, not done
 
 - The terrain's rises drop away very steeply on their far side (it was made for flying over,

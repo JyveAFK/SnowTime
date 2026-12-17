@@ -43,6 +43,9 @@ const ACTIONS := {
 }
 const BUSES := ["Wind"]
 const PATH := "user://settings.cfg"
+## Bumped when the default keys change, so older saved keys are not loaded over them.
+## 2: jump moved from Shift to Space, and Space came off brake.
+const CONTROLS_VERSION := 2
 const RECORDS_PATH := "user://records.cfg"
 
 # --- Kept between sessions ---
@@ -73,7 +76,7 @@ func _ready() -> void:
 	_add_action("camera", [KEY_C], [JOY_BUTTON_Y])
 	_add_action("pause", [KEY_ESCAPE], [JOY_BUTTON_START])
 	_add_action("drift", [KEY_CTRL], [JOY_BUTTON_LEFT_SHOULDER, JOY_BUTTON_RIGHT_SHOULDER])
-	_add_action("jump", [KEY_SHIFT], [JOY_BUTTON_B])
+	_add_action("jump", [KEY_SPACE], [JOY_BUTTON_B])
 	for a in ACTIONS:
 		_default_events[a] = InputMap.action_get_events(a).duplicate()
 	_make_buses()
@@ -127,11 +130,11 @@ func apply_detail(nodTerrain: DownhillTerrain) -> void:
 	match detail:
 		Detail.LOW:
 			nodTerrain.view_cells = maxi(nodTerrain.view_cells - 2, 2)
-			nodTerrain.cell_resolution = maxi(int(nodTerrain.cell_resolution * 2 / 3), 16)
+			nodTerrain.cell_resolution = maxi(int(nodTerrain.cell_resolution * 2.0 / 3.0), 16)
 			nodTerrain.tree_grid = maxi(int(nodTerrain.tree_grid * 0.625), 8)
 		Detail.HIGH:
 			nodTerrain.view_cells += 1
-			nodTerrain.cell_resolution = int(nodTerrain.cell_resolution * 7 / 6)
+			nodTerrain.cell_resolution = int(nodTerrain.cell_resolution * 7.0 / 6.0)
 			nodTerrain.tree_grid = int(nodTerrain.tree_grid * 1.25)
 
 
@@ -163,6 +166,7 @@ func save_settings() -> void:
 	cf.set_value("ride", "course_style", course_style)
 	# A new key: the old one counted from Morning (before Match my clock came first).
 	cf.set_value("ride", "time_choice", time_of_day)
+	cf.set_value("controls_version", "version", CONTROLS_VERSION)
 	for a in ACTIONS:
 		cf.set_value("controls", a, InputMap.action_get_events(a))
 	cf.save(PATH)
@@ -183,6 +187,8 @@ func load_settings() -> void:
 	course_length = clampi(int(cf.get_value("ride", "course_length", course_length)), 0, LENGTH_NAMES.size() - 1)
 	course_style = clampi(int(cf.get_value("ride", "course_style", course_style)), 0, 3)
 	time_of_day = clampi(int(cf.get_value("ride", "time_choice", time_of_day)), 0, TIME_NAMES.size() - 1)
+	if int(cf.get_value("controls_version", "version", 1)) < CONTROLS_VERSION:
+		return
 	for a in ACTIONS:
 		var events = cf.get_value("controls", a, null) if cf.has_section_key("controls", a) else null
 		if events is Array and not events.is_empty():

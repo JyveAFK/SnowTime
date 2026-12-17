@@ -72,6 +72,28 @@ enum State { LOADING, TITLE, RIDING, MENU }
 @export var bolMinimap := true
 @export_range(40.0, 600.0, 5.0, "suffix:m") var fltMinimapRange := 140.0
 @export_range(1.0, 4.0, 0.1) var fltMinimapDownhillScale := 2.4
+@export_group("Piste, ramps and tracks")
+## Open snow (metres) between the piste's edge and the trees along it, so the camera has room
+## when you ride along the edge. About one tree's width.
+@export_range(0.0, 40.0, 0.5, "suffix:m") var fltPisteTreeMargin := 10.0
+## Snow ramps on the piste, beside the line (so they are a choice): one every this many
+## flag or gate gaps, halfway between two (0 = none), and metres from the piste's middle.
+@export_range(0, 20) var intSlalomRampEvery := 5
+@export_range(0, 20) var intDownhillRampEvery := 2
+@export_range(0.0, 30.0, 0.5, "suffix:m") var fltSlalomRampOffset := 11.0
+@export_range(0.0, 40.0, 0.5, "suffix:m") var fltDownhillRampOffset := 10.0
+## Tracks in the snow along the racing line (round the slalom flags, through the downhill
+## gates), as if riders had been down before you: a wide band of scraped snow with board
+## grooves in it. On or off, how many grooves, how strong, and how far off the grooves fade
+## out (the band shows 1.6 times as far).
+@export var bolTracks := true
+@export_range(1, 6) var intTrackCount := 3
+@export_range(0.0, 1.0) var fltTrackStrength := 0.7
+@export_range(20.0, 400.0, 5.0, "suffix:m") var fltTrackFade := 150.0
+@export_group("Freestyle")
+## Rocks and crevices are set in game/mountain.tres (Rocks and Crevices groups) and show in
+## Freestyle. Turn this on to keep them in Slalom and the Downhill race too (off the piste).
+@export var bolRocksAndCrevicesInRaces := false
 @export_group("Chairlifts")
 ## Lifts are built round the rider within this many metres: the course's lift and its village
 ## lift in a race, and the lifts across the mountain everywhere (turn those on, and set how
@@ -202,6 +224,9 @@ func _build_world() -> void:
 		resSettings.forest_amount = _fltForestTest
 	if GameSettings.is_race():
 		_set_course(resSettings)
+		if not bolRocksAndCrevicesInRaces:
+			resSettings.rocks = false
+			resSettings.crevices = false
 	_dicBuilt = _built_key()
 
 	_nodFocus = Node3D.new()
@@ -361,6 +386,18 @@ func _set_course(resSettings: DownhillTerrainSettings) -> void:
 		resSettings.course_forest_band = 34.0
 		resSettings.tilt_degrees = [12.0, 17.0, 22.0, 27.0][intStyle]
 		resSettings.detail_height = lerpf(420.0, 620.0, clampf((resSettings.tilt_degrees - 12.0) / 15.0, 0.0, 1.0))
+	resSettings.course_tree_margin = fltPisteTreeMargin
+	# Ramps halfway between two flags (or gates), every few gaps, as Race places them.
+	var bolSlalom := GameSettings.play_mode == GameSettings.PlayMode.SLALOM
+	var intEvery := intSlalomRampEvery if bolSlalom else intDownhillRampEvery
+	resSettings.course_ramp_spacing = 0.0
+	if intEvery > 0:
+		var fltSpacing: float = fltSlalomSpacing * Race.STYLE_SLALOM_SPACING[intStyle] if bolSlalom else fltGateSpacing * Race.STYLE_GATE_SPACING[intStyle]
+		var intStep := maxi(int(round(fltSpacing / 8.0)), 2)
+		var intFirstGate := Race.START_INDEX + intStep + 2
+		resSettings.course_ramp_spacing = float(intStep * intEvery) * 8.0
+		resSettings.course_ramp_first = (float(intFirstGate) + float(intStep) * (float(intEvery) - 0.5)) * 8.0
+		resSettings.course_ramp_offset = fltSlalomRampOffset if bolSlalom else fltDownhillRampOffset
 
 
 ## Time of day and weather (live), and the camera style.
@@ -452,6 +489,10 @@ func _start() -> void:
 		nodRace.fltDownhillFlagSize = fltDownhillFlagSize
 		nodRace.fltVillageAhead = fltVillageAhead
 		nodRace.fltVillageRadius = fltVillageRadius
+		nodRace.bolTracks = bolTracks
+		nodRace.intTrackCount = intTrackCount
+		nodRace.fltTrackStrength = fltTrackStrength
+		nodRace.fltTrackFade = fltTrackFade
 		add_child(nodRace)
 		nodRace.setup(nodTerrain, GameSettings.play_mode, GameSettings.course_style)
 		nodRace.finished.connect(_on_race_finished)

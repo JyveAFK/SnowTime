@@ -16,3 +16,6 @@ detail_height = 500.0
 snowy = true
 trails = true
 lifts = true
+ramps = true
+crevices = true
+rocks = true

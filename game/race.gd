@@ -51,6 +51,13 @@ var fltDownhillFlagSize := 2.2
 var fltVillageAhead := 30.0
 var fltVillageRadius := 80.0
 
+## Tracks in the snow along the racing line: on or off, how many grooves, how dark (0 to 1)
+## and how far off (metres) they fade out. Set from Main ("Piste, ramps and tracks").
+var bolTracks := true
+var intTrackCount := 3
+var fltTrackStrength := 0.7
+var fltTrackFade := 150.0
+
 var phase := Phase.READY
 var intMode := GameSettings.PlayMode.SLALOM
 var fltTime := 0.0
@@ -72,7 +79,7 @@ var _fltLastRide := 0.0 # The rider's own clock at the last update (the race run
 
 func setup(nodTerrainIn: DownhillTerrain, intModeIn: int, intStyle: int) -> void:
 	nodTerrain = nodTerrainIn
-	intMode = intModeIn
+	intMode = intModeIn as GameSettings.PlayMode
 	name = "Race"
 	add_to_group(nodTerrain.shift_group)
 	var resSettings := nodTerrain.settings
@@ -86,6 +93,8 @@ func setup(nodTerrainIn: DownhillTerrain, intModeIn: int, intStyle: int) -> void
 	_matProps.vertex_color_use_as_albedo = true
 	_matProps.roughness = 0.85
 	_build_gates(intStyle)
+	if bolTracks:
+		_build_tracks()
 	_build_banner(START_INDEX, 1.0, false)
 	_build_banner(_intFinish, 1.6, true)
 	_build_village()
@@ -158,7 +167,7 @@ func course_index() -> float:
 
 
 ## A point to steer at (scene space), for the autopilot: down the line, round the flags.
-func aim_point(vc3RiderScene: Vector3) -> Vector3:
+func aim_point(_vc3RiderScene: Vector3) -> Vector3:
 	var fltAhead := 4.0 if intMode == GameSettings.PlayMode.SLALOM else 5.0
 	var intAt := mini(int(_fltIndex + fltAhead), _vc2PointArray.size() - 1)
 	var vc2Aim := _vc2PointArray[intAt]
@@ -171,7 +180,7 @@ func aim_point(vc3RiderScene: Vector3) -> Vector3:
 
 ## Call every frame with the rider: follows them down the course, checks the flags, runs the
 ## clock and calls the finish.
-func update(fltDelta: float, nodRider: Snowboarder) -> void:
+func update(_fltDelta: float, nodRider: Snowboarder) -> void:
 	# The clock runs on the rider's simulated time, so a slow frame can't add time unfairly.
 	var fltSim := maxf(nodRider.fltRideTime - _fltLastRide, 0.0)
 	_fltLastRide = nodRider.fltRideTime
@@ -272,6 +281,125 @@ func _build_gates(intStyle: int) -> void:
 		gateArray.append(dicGate)
 		intI += intStep
 		intK += 1
+
+
+## The racing line (world x, z), one point per course point from the start to the finish:
+## round the outside of each slalom flag, or through the downhill gates cutting the inside of
+## the bends. Between flags it eases from one side to the other.
+func racing_line() -> PackedVector2Array:
+	var intEnd := mini(_intFinish + 2, _vc2PointArray.size() - 1)
+	var fltSideArray := PackedFloat32Array()
+	fltSideArray.resize(intEnd + 1)
+	if intMode == GameSettings.PlayMode.SLALOM:
+		# Pinned at each flag (a little outside it), eased in between with a cosine.
+		var intLast := 0
+		var fltLast := 0.0
+		for dicGate in gateArray:
+			var intAt: int = dicGate.index
+			var fltAt: float = float(dicGate.side) * (dicGate.offset + 1.6)
+			for intI in range(intLast, mini(intAt, intEnd) + 1):
+				var fltT := float(intI - intLast) / maxf(float(intAt - intLast), 1.0)
+				fltSideArray[intI] = lerpf(fltLast, fltAt, 0.5 - 0.5 * cos(PI * fltT))
+			intLast = intAt
+			fltLast = fltAt
+		for intI in range(intLast, intEnd + 1):
+			var fltT := clampf(float(intI - intLast) / 4.0, 0.0, 1.0)
+			fltSideArray[intI] = lerpf(fltLast, 0.0, 0.5 - 0.5 * cos(PI * fltT))
+	else:
+		# Downhill: to the inside of each bend, more on sharper ones, inside the gates.
+		var fltMost := maxf(_fltGateHalf - 4.0, 0.0)
+		for intI in range(1, intEnd):
+			var vc2In := (_vc2PointArray[intI] - _vc2PointArray[intI - 1]).normalized()
+			var vc2Out := (_vc2PointArray[intI + 1] - _vc2PointArray[intI]).normalized()
+			var fltBend := vc2In.cross(vc2Out) # + = bending right... measured per 8 m
+			fltSideArray[intI] = clampf(fltBend * 260.0, -fltMost, fltMost)
+		# Smooth it out (a few passes of a running average), and ease in at the start.
+		for intPass in 6:
+			var fltCopy := fltSideArray.duplicate()
+			for intI in range(1, intEnd):
+				fltSideArray[intI] = (fltCopy[intI - 1] + 2.0 * fltCopy[intI] + fltCopy[intI + 1]) * 0.25
+		for intI in range(0, mini(START_INDEX + 6, intEnd + 1)):
+			fltSideArray[intI] *= float(intI) / float(START_INDEX + 6)
+	var vc2LineArray := PackedVector2Array()
+	for intI in intEnd + 1:
+		vc2LineArray.append(_vc2PointArray[intI] + _across(intI) * fltSideArray[intI])
+	return vc2LineArray
+
+
+## Tracks in the snow along the racing line, as if a few riders had gone down before: thin
+## grooves a board wide, each wandering a little off the line, built in strips (scene space).
+func _build_tracks() -> void:
+	var vc2LineArray := racing_line()
+	if vc2LineArray.size() < 4:
+		return
+	# Every metre along the line (Catmull-Rom through the course points).
+	var vc2DenseArray := PackedVector2Array()
+	for intI in vc2LineArray.size() - 1:
+		var vc2P0 := vc2LineArray[maxi(intI - 1, 0)]
+		var vc2P1 := vc2LineArray[intI]
+		var vc2P2 := vc2LineArray[intI + 1]
+		var vc2P3 := vc2LineArray[mini(intI + 2, vc2LineArray.size() - 1)]
+		var intSteps := maxi(int(vc2P1.distance_to(vc2P2)), 1)
+		for intK in intSteps:
+			var fltT := float(intK) / float(intSteps)
+			var fltT2 := fltT * fltT
+			var fltT3 := fltT2 * fltT
+			vc2DenseArray.append(0.5 * ((2.0 * vc2P1) + (vc2P2 - vc2P0) * fltT + (2.0 * vc2P0 - 5.0 * vc2P1 + 4.0 * vc2P2 - vc2P3) * fltT2 + (3.0 * vc2P1 - vc2P0 - 3.0 * vc2P2 + vc2P3) * fltT3))
+	vc2DenseArray.append(vc2LineArray[vc2LineArray.size() - 1])
+	var resShader := load("res://game/tracks.gdshader") as Shader
+	var resMat := ShaderMaterial.new()
+	resMat.shader = resShader
+	resMat.set_shader_parameter("strength", fltTrackStrength)
+	resMat.set_shader_parameter("fade_distance", fltTrackFade)
+	var resBandMat := ShaderMaterial.new()
+	resBandMat.shader = resShader
+	resBandMat.set_shader_parameter("band", true)
+	resBandMat.set_shader_parameter("strength", fltTrackStrength)
+	resBandMat.set_shader_parameter("fade_distance", fltTrackFade * 1.6)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = nodTerrain.settings.seed * 7 + intMode
+	const CHUNK := 120
+	# The wide scraped band first (drawn under the grooves), then one groove per rider.
+	for intTrack in range(-1, intTrackCount):
+		var bolBand := intTrack < 0
+		# Each rider: a little off the line, wandering slowly, with a board 26 to 32 cm wide.
+		var fltOff := 0.0 if intTrack <= 0 else rng.randf_range(-0.9, 0.9)
+		var fltWobble := 0.0 if bolBand else rng.randf_range(0.15, 0.45)
+		var fltWave := rng.randf_range(18.0, 40.0)
+		var fltPhase := rng.randf_range(0.0, TAU)
+		var fltHalf := 1.3 if bolBand else rng.randf_range(0.13, 0.16)
+		var intStart := 0
+		while intStart < vc2DenseArray.size() - 1:
+			var intStop := mini(intStart + CHUNK, vc2DenseArray.size() - 1)
+			var st := SurfaceTool.new()
+			st.begin(Mesh.PRIMITIVE_TRIANGLE_STRIP)
+			for intI in range(intStart, intStop + 1):
+				var vc2Here := vc2DenseArray[intI]
+				var vc2Dir := (vc2DenseArray[mini(intI + 1, vc2DenseArray.size() - 1)] - vc2DenseArray[maxi(intI - 1, 0)]).normalized()
+				var vc2Side := Vector2(-vc2Dir.y, vc2Dir.x)
+				var fltShift := fltOff + fltWobble * sin(float(intI) / fltWave * TAU + fltPhase)
+				var vc2Mid := vc2Here + vc2Side * fltShift
+				for fltU: float in [0.0, 1.0]:
+					var vc2At := vc2Mid + vc2Side * (fltU - 0.5) * 2.0 * fltHalf
+					var vc3At := _scene(vc2At, 0.02 if bolBand else 0.03)
+					st.set_uv(Vector2(fltU, float(intI)))
+					st.set_normal(_ground_up(vc3At))
+					st.add_vertex(vc3At)
+			var nodStrip := MeshInstance3D.new()
+			nodStrip.name = "TrackBand" if bolBand else "Track"
+			nodStrip.mesh = st.commit()
+			nodStrip.material_override = resBandMat if bolBand else resMat
+			nodStrip.sorting_offset = -1.0 if bolBand else 0.0
+			nodStrip.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			add_child(nodStrip)
+			intStart = intStop
+
+
+## The ground's up direction at a scene position (over about a metre).
+func _ground_up(vc3At: Vector3) -> Vector3:
+	var fltDx := nodTerrain.get_height(vc3At.x + 1.0, vc3At.z) - nodTerrain.get_height(vc3At.x - 1.0, vc3At.z)
+	var fltDz := nodTerrain.get_height(vc3At.x, vc3At.z + 1.0) - nodTerrain.get_height(vc3At.x, vc3At.z - 1.0)
+	return Vector3(-fltDx, 2.0, -fltDz).normalized()
 
 
 ## One flag: a pole with a pennant, standing at a world spot, the pennant out towards `vc2Out`.

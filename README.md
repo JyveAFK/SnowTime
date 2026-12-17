@@ -17,9 +17,9 @@ at the clouds, so no half-built ground shows.
 | Control | Keyboard / pad |
 | --- | --- |
 | Lean (steer) | A / D, arrow keys, left stick (how far you push it) |
-| Brake (and carve tighter) | S, Down, Space, pad A / right trigger |
+| Brake (and carve tighter) | S, Down, pad A / right trigger |
 | Push off (slow) / tuck (fast) | W, Up, pad X |
-| Jump | Shift, pad B |
+| Jump | Space, pad B |
 | Drift (hold) | Ctrl, pad LB / RB |
 | Camera: close / wide in tight turns / very close / tight / far and high | C, pad Y |
 | Menu | Esc, pad Start |
@@ -61,10 +61,20 @@ comes from Downhill Surf's longboard:
   hit a wall. Snow friction (`fltSnowFriction`) slows you on the flat.
 - **Air.** When the ground falls away faster than gravity can pull you down (a ledge drop,
   the far side of a rise, a crest at speed) you fly, and land on whatever is below. A little
-  lean spins you in the air. Shift hops a small jump (`fltJumpSpeed`, about a metre).
+  lean spins you in the air. Space hops a small jump (`fltJumpSpeed`, about a metre).
 - **Sliding backwards.** After a knock off a tree, say: the board swings round to face the
   way you're going (`fltFaceForwardRate`, after `fltFaceForwardDelay`). Lean and it swings
   round at once, the way you lean.
+- **Ramps.** Snow ramps (kickers) throw you into the air. The board follows the ground
+  rounded off over a metre or so, which blunts a lip, so leaving one adds a kick up off it
+  (`fltRampPop`, 3.5 m/s at 54 km/h).
+- **Rocks and crevices (Freestyle).** Rocks stick out of the snow. Ride round them, or jump
+  over: hit one faster than `fltRockCrashSpeed` and you go down, slower and you glance off.
+  Crevices are deep cracks across the slope. Ride into one and you fall in; you get up
+  beside it. Jump over (Space) at speed and you clear it.
+![Rocks sticking out of the snow](docs/rocks.jpg)
+![A crevice: ride round it or jump it](docs/crevice.jpg)
+
 - **Falls.** Landing very hard (`fltCrashImpact`), landing far off your line of travel, or
   hitting a tree trunk fast (`fltTreeCrashSpeed`) puts you down in the snow. W gets you up
   again. A glancing knock off a trunk just slows you. Stop for a few seconds with nothing
@@ -98,6 +108,15 @@ mountain:
   their far side (`rise_height`, `rise_drop_share` set how big the jumps get), hill height
   and roughness, frozen pools, tree cover.
 - **Snow:** `snowy`, `freeze_pools`, `snow_rock_steepness`.
+- **Ramps** (on): snow ramps along the fall line. `ramp_spacing` and `ramp_chance` (how
+  many), `ramp_length`, `ramp_width`, `ramp_height`. They only go where the ground falls
+  away, so there is speed going in and somewhere to land.
+- **Crevices** (on, Freestyle): deep cracks roughly across the slope. `crevice_spacing`,
+  `crevice_chance`, `crevice_length`, `crevice_width`, `crevice_depth`, `crevice_angle`.
+  They keep off the trails, so there is always a way down through the trees.
+- **Rocks** (on, Freestyle): rocks sticking out of the snow, thick in rock fields, the odd
+  one elsewhere. `rock_spacing`, `rock_chance`, `rock_field_chance`, `rock_field_scale`,
+  `rock_field_amount`, `rock_size_min`, `rock_size_max`.
 - **Trails** (on): tree-free trails winding down through the forest, in lanes of two paths
   that split apart and join again, so there is always a quicker way through the woods.
   `trail_spacing` (between lanes), `trail_width`, `trail_swing` and `trail_bend_length`
@@ -174,6 +193,13 @@ Pick **Play** on the title screen: **Freestyle** (the endless mountain), **Slalo
   village up the other side. More lifts cross the mountain, over the piste too (`lifts` in
   `game/mountain.tres`, also in Freestyle).
 - Hit a tree in a race and you get up back on the piste, level with where you fell.
+- Board tracks run down the racing line, as if a few riders had been down before you:
+  round the outside of each slalom flag, and through the downhill gates cutting the inside
+  of the bends. Follow them for a good line. They are thin grooves laid on the snow
+  (`Race._build_tracks`, `game/tracks.gdshader`), not part of the ground.
+- Snow ramps stand on the piste beside the line, halfway between two flags, so taking one is
+  your choice.
+![Tracks down the slalom line](docs/slalom_tracks.jpg)
 - The piste, the forest along it, the flat run-out and the cut for the lift are made by
   DownhillTerrain's Course settings (see its README). The flags, timing, village and lift
   are `game/race.gd`, the lifts `game/lifts.gd` and `game/chairlift.gd`; the buildings come from Downhill Surf's `placeholders.gd`, the card's
@@ -192,6 +218,14 @@ Select Main in `game/main.tscn`:
   (`Race.STYLE_*` in `game/race.gd`).
 - **Race start and finish:** the village's `fltVillageAhead` and `fltVillageRadius`, and the
   map: `bolMinimap` (off hides it), `fltMinimapRange`, `fltMinimapDownhillScale`.
+- **Piste, ramps and tracks:** `fltPisteTreeMargin` (open snow between the piste and the
+  trees, 10 m, so the camera isn't stuck in the branches when you ride the edge). Course
+  ramps: `intSlalomRampEvery` and `intDownhillRampEvery` (one every this many flag gaps,
+  halfway between two; 0 = none), `fltSlalomRampOffset`, `fltDownhillRampOffset` (metres
+  from the middle; the sides take turns). Tracks: `bolTracks`, `intTrackCount`,
+  `fltTrackStrength`, `fltTrackFade`.
+- **Freestyle:** `bolRocksAndCrevicesInRaces` keeps the rocks and crevices in the races too
+  (off the piste). Off by default.
 - **Chairlifts:** how far round the rider they are built (`fltLiftRadius`), chair speed and
   spacing, pylon height. How many lifts cross the mountain, how long and at what angle is
   the Lifts group in `game/mountain.tres`.
@@ -200,6 +234,8 @@ Select Main in `game/main.tscn`:
 
 Saved to `user://settings.cfg`: master and wind volumes, camera style, detail (how far the
 mountain is drawn and how many trees, from the next run), fullscreen, and every control.
+When the default keys change (jump moved from Shift to Space), keys saved before are
+dropped once, so the new defaults take over.
 
 ## Testing from the command line
 
@@ -213,6 +249,9 @@ display). Headless runs skip the clouds. `godot --headless --path . -s tools/men
 walks the menus: title, ride, pause, options, resume, title, and a new mountain.
 `godot --headless --path . -s tools/ride_test.gd` checks the race start wait, a jump and
 the swing round from going backwards.
+`godot --headless --path . -s tools/feature_ride_test.gd` rides off a ramp, into and over a
+crevice, and into a rock. `tools/feature_test.gd` counts the ramps, crevices and rocks near
+the start, and `tools/feature_shots.gd` takes pictures of them (needs a display).
 
 ## Clouds and anti-aliasing
 
