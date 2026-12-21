@@ -23,7 +23,7 @@ at the clouds, so no half-built ground shows.
 | Drift (hold) | Ctrl, pad LB / RB |
 | Camera: close / wide in tight turns / very close / tight / far and high | C, pad Y |
 | Menu | Esc, pad Start |
-| Restart / new mountain | R / N |
+| Restart (asks first) / new mountain | R / N |
 | Mute / info | M / F3 |
 
 Every control except R, N, M and F3 can be changed in Options.
@@ -62,6 +62,9 @@ comes from Downhill Surf's longboard:
 - **Air.** When the ground falls away faster than gravity can pull you down (a ledge drop,
   the far side of a rise, a crest at speed) you fly, and land on whatever is below. A little
   lean spins you in the air. Space hops a small jump (`fltJumpSpeed`, about a metre).
+- **Landing.** For a moment after every landing the board slides, as if you held Ctrl, so you
+  and the camera ease round to where the board points instead of snapping to it. Set how long
+  with `fltLandingGrace` on Main (0.2 s; 0 = off).
 - **Sliding backwards.** After a knock off a tree, say: the board swings round to face the
   way you're going (`fltFaceForwardRate`, after `fltFaceForwardDelay`). Lean and it swings
   round at once, the way you lean.
@@ -154,7 +157,8 @@ Stylised keeps `mountain.tres`), **Time of day**
 (Match my clock, the default, follows your local time as Marble does, and moves on while
 you ride; or morning, midday, afternoon, sunset, night) and **Weather** (snowing: falling
 snow, greyer sky, thicker haze). Time and weather change live; a different mountain, slope
-or play mode reloads the scene and rides straight away.
+or play mode reloads the scene and rides straight away. At sunset and at night the village's
+windows and clock faces light up.
 
 The title only draws fine ground within 500 m of the rider (`fltTitleViewRadius` on Main;
 DownhillTerrain's `view_radius`), so it is ready in a few seconds.
@@ -188,7 +192,7 @@ Pick **Play** on the title screen: **Freestyle** (the endless mountain), **Slalo
   up the course so you ride in through the gap, a clock tower and benches inside. You brake
   to a stop in the middle. The card shows your time, penalties, flags,
   top speed, falls and your best time on that course (kept in `user://records.cfg`), with
-  **Next mountain**, **Again** and **Title**. R restarts the race straight away.
+  **Next mountain**, **Again** and **Title**. R restarts the race, once you say yes.
 - A chairlift runs beside the course from the village to the top, and another from the
   village up the other side. More lifts cross the mountain, over the piste too (`lifts` in
   `game/mountain.tres`, also in Freestyle).

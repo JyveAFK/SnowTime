@@ -193,8 +193,8 @@ everything does. These notes are the reasons and the checks.
   along the ground normal when you leave the ground on a ramp. Test: 1.5 to 2.0 s of air, 3 to 5 m
   over the snow, from 50 km/h (it varies with the frame timing).
 - Course ramps: Main puts them halfway between two flags (`intSlalomRampEvery`,
-  `intDownhillRampEvery`), working out the gate places the same way `Race._build_gates`
-  does. Keep the two in step if the gate placing changes.
+  `intDownhillRampEvery`), from `Race.gate_step()` and
+  `Race.first_gate()`, which place the flags too.
 - Tracks (owner unsure what works; chosen here): thin grooves laid on the snow along the
   racing line, as if three riders went before. `Race.racing_line()`: slalom passes 1.6 m
   outside each flag, eased between flags with a cosine; downhill cuts to the inside of bends
@@ -209,6 +209,19 @@ everything does. These notes are the reasons and the checks.
   away and clear; jumping it at 55 km/h: clear; rock at 40 km/h: down), freestyle autopilot
   600 s at 5x (9.7 km, 1 crash), slalom and downhill autoplay finish with no crashes,
   ride test, menu test.
+
+## Build 7 (21 Dec, owner's next-build list)
+
+- R opens a card (`Hud.show_confirm`) with the ride stopped behind it. Keep riding has the
+  focus, so a stray Enter or Space can't restart. Restart in the pause menu and Again on the
+  finish card don't ask.
+- Landing: `fltLandingGrace` (Main, passed to the Snowboarder) counts as holding drift after
+  every landing. Drift starts full, since easing in takes longer than the grace, then fades
+  over half a second. `tools/landing_test.gd`, landing 25 degrees off the travel at 60 km/h:
+  the travel swings at 76 degrees/s at most (186 without), the camera at 34 (48 without).
+- Village lights: nothing set `night_lights`, and the chalets' plain material ignored it. Main
+  now sets it from `lights` in `LOOKS`, and the village has its own shader (same look by day).
+- Flag places: one source, `Race.gate_step()` and `Race.first_gate()`, for flags and ramps.
 
 ## Known, not done
 

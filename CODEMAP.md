@@ -53,9 +53,11 @@ tune it is in [README.md](README.md); the reasons and the maths are in [HANDOFF.
   `game/main.tscn`.
 - `addons/downhill_terrain/`: a copy of [DownhillTerrain](https://github.com/JyveAFK/DownhillTerrain),
   which has its own code map. Make changes there first, then copy the whole folder here.
-- `shaders/`: the toon look for the rider and board (`toon.gdshader`, `toon_light.gdshaderinc`).
-- `tools/`: `ride_test.gd`, `menu_test.gd`, `gap_test.gd`, `feature_test.gd` and
-  `feature_ride_test.gd` run headless. `pose_shots.gd` and `feature_shots.gd` take pictures and
+- `shaders/`: the toon look for the rider and board (`toon.gdshader`, `toon_light.gdshaderinc`) and
+  the village (`village.gdshader`). `window_light.gdshaderinc` lights windows at night for both.
+- `tools/`: `ride_test.gd`, `menu_test.gd`, `gap_test.gd`, `landing_test.gd` (landing
+  grace, the R card, ramps between flags), `feature_test.gd` and `feature_ride_test.gd` run
+  headless. `pose_shots.gd` and `feature_shots.gd` take pictures and
   need a display. `build_mountain.gd` overwrites `mountain.tres`.
 
 ## Where to start for common jobs
@@ -63,8 +65,9 @@ tune it is in [README.md](README.md); the reasons and the maths are in [HANDOFF.
 - **Ride feel, jumps, landing, crashes:** `game/snowboarder.gd` (exports at the top).
 - **Mountain shape, ramps, rocks, trails, lifts:** `game/mountain.tres`. For how they are made:
   `addons/downhill_terrain/downhill_terrain_settings.gd`.
-- **Race numbers:** the exports on Main. **Race rules, flags, village:** `game/race.gd`. If you
-  change where flags go, also change `_set_course` in `main.gd`, which places the ramps between them.
+- **Race numbers:** the exports on Main. **Race rules, flags, village:** `game/race.gd`. Where
+  flags go along the course is `gate_step()` and `first_gate()` there; Main places the ramps from them.
+- **Village lights:** `lights` in `LOOKS` (`main.gd`), `shaders/window_light.gdshaderinc`.
 - **A new option:** `game_settings.gd` (value and saving), then `options_menu.gd`, or `hud.gd` for
   a title choice.
 - **A new key:** `game_settings.gd` for one the player can change; `_unhandled_input` in `main.gd`

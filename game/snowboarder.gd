@@ -100,6 +100,9 @@ enum Mode { RIDE, OFF }
 @export var fltRampPop := 3.5
 ## Hitting a rock faster than this (m/s) puts you down. Jump over them, or ride round.
 @export var fltRockCrashSpeed := 6.0
+## Seconds after every landing that ride as if drift (Ctrl) was held: the board slides, so your
+## travel eases round to where the board points instead of snapping to it. 0 = off.
+@export_range(0.0, 1.0, 0.05, "suffix:s") var fltLandingGrace := 0.2
 ## Seconds stopped, with no input, before the rider steps off to take in the view.
 @export var fltStepOffAfter := 4.0
 ## After hitting a tree, get up in the nearest open gap in the trees (a trail if one is
@@ -185,6 +188,7 @@ var _fltWind := 0.0
 var _fltGridStep := 2.0
 var _fltBackTime := 0.0
 var _fltJumpCool := 0.0
+var _fltLandClock := 0.0 # Seconds left of the landing grace.
 ## True while the board swings round from going backwards.
 var bolSwinging := false
 
@@ -235,6 +239,7 @@ func place_at(vc3Spot: Vector3) -> void:
 	fltSlip = 0.0
 	bolSwinging = false
 	_fltBackTime = 0.0
+	_fltLandClock = 0.0
 	bolInputJump = false
 	_vc3Normal = ground_normal(global_position.x, global_position.z)
 	_vc3ShownUp = _vc3Normal
@@ -375,8 +380,11 @@ func _physics(fltDt: float) -> void:
 		_fltPushPhase = 0.0
 	_bolPushWas = bolPushing
 
-	# Drift: eases in and out with the key (not while pushing or stopped).
-	var fltDriftWant := fltInputDrift if fltSpeed > 4.0 else 0.0
+	# Drift: eases in and out with the key (not while pushing or stopped). Just landed counts
+	# as holding it.
+	var fltDriftHeld := 1.0 if _fltLandClock > 0.0 else fltInputDrift
+	_fltLandClock = maxf(_fltLandClock - fltDt, 0.0)
+	var fltDriftWant := fltDriftHeld if fltSpeed > 4.0 else 0.0
 	fltDrift = move_toward(fltDrift, fltDriftWant, fltDt * (3.0 if fltDriftWant > fltDrift else 2.0))
 	var fltGrip := 1.0 - fltDrift * (1.0 - lerpf(fltDriftGripSnow, fltDriftGripIce, fltIce))
 	var fltCarve := clampf(fltInputBrake, 0.0, 1.0) * clampf(fltSpeed / 4.0, 0.0, 1.0)
@@ -535,6 +543,10 @@ func _air(fltDt: float, vc3Pos: Vector3) -> void:
 	else:
 		# The board straightens to the nearer of nose or tail along the travel.
 		vc3Velocity *= lerpf(1.0, 0.85, clampf(fltInto / fltCrashImpact, 0.0, 1.0))
+		# Touch down already sliding (drift takes a third of a second to ease in, too late here).
+		if fltLandingGrace > 0.0 and vc3Velocity.length() > 4.0:
+			_fltLandClock = fltLandingGrace
+			fltDrift = 1.0
 
 
 func _trees() -> void:
@@ -609,6 +621,7 @@ func _go_off(bolCrash: bool) -> void:
 	vc3Velocity = Vector3.ZERO
 	fltSpeed = 0.0
 	fltDrift = 0.0
+	_fltLandClock = 0.0
 	bolTucked = false
 	bolPushing = false
 	bolAirborne = false

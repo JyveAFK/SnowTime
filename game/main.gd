@@ -13,7 +13,7 @@ extends Node3D
 ##
 ## Command line (after --): --autoplay (ride on autopilot, no title), --seconds=N (quit after
 ## N seconds of riding, printing the run), --fast=N (time scale), --seed=N, --forest=0..1 (forest_amount, for tests), --slope=0..3 (3 = stylised),
-## --tree-style=0..3, --time=0..5 (0 = match my clock), --camera=0..4, --mode=0..2 (freestyle,
+## --time=0..5 (0 = match my clock), --camera=0..4, --mode=0..2 (freestyle,
 ## slalom, downhill race), --length=0..2, --style=0..3,
 ## --shots=DIR (a shot of the title, then screenshots every few seconds of riding on
 ## autopilot, with --shot-every=S; needs a display), --noclouds.
@@ -49,6 +49,10 @@ enum State { LOADING, TITLE, RIDING, MENU }
 @export var fltBoardScale := 1.0
 ## How high the rider's feet stand above the board's origin.
 @export var fltDeckHeight := 0.03
+@export_group("Landing")
+## Seconds after every landing that ride as if you held drift (Ctrl), so the board and camera
+## ease round to your new line instead of snapping to it. 0 = off.
+@export_range(0.0, 1.0, 0.05, "suffix:s") var fltLandingGrace := 0.2
 @export_group("Slalom")
 ## Metres between flags along the course, and how far each flag stands from the line (the
 ## course style scales both: see Race.STYLE_*). Further apart and closer in is easier and
@@ -283,6 +287,7 @@ func _build_world() -> void:
 	nodRider.fltBoardYaw = fltBoardYaw
 	nodRider.fltBoardScale = fltBoardScale
 	nodRider.fltDeckHeight = fltDeckHeight
+	nodRider.fltLandingGrace = fltLandingGrace
 	add_child(nodRider)
 	nodRider.setup(nodTerrain)
 	nodRider.crashed.connect(func() -> void: print("[SnowTime] down in the snow: %s (%d so far)" % [nodRider.strCrashReason, nodRider.intCrashes]))
@@ -307,19 +312,20 @@ func _build_world() -> void:
 
 
 ## The sky for each time of day: sun elevation and azimuth (degrees from downhill), sun
-## colour and energy, sky top and horizon, and the sky's own brightness. NIGHT's "sun" is the
-## moon. CLOCK blends these by the local time (CLOCK_KEYS), as Marble's "Match my clock" does.
+## colour and energy, sky top and horizon, the sky's own brightness, and how far the village
+## lights are on (0 to 1). NIGHT's "sun" is the moon. CLOCK blends these by the local time
+## (CLOCK_KEYS), as Marble's "Match my clock" does.
 const LOOKS := {
 	GameSettings.TimeOfDay.MORNING: {"elev": 14.0, "azim": 120.0, "sun": Color(1.0, 0.86, 0.7), "energy": 1.0,
-		"top": Color(0.36, 0.52, 0.8), "horizon": Color(0.86, 0.82, 0.84), "sky": 1.0},
+		"top": Color(0.36, 0.52, 0.8), "horizon": Color(0.86, 0.82, 0.84), "sky": 1.0, "lights": 0.0},
 	GameSettings.TimeOfDay.MIDDAY: {"elev": 52.0, "azim": 150.0, "sun": Color(1.0, 0.98, 0.94), "energy": 1.15,
-		"top": Color(0.3, 0.5, 0.84), "horizon": Color(0.74, 0.82, 0.92), "sky": 1.0},
+		"top": Color(0.3, 0.5, 0.84), "horizon": Color(0.74, 0.82, 0.92), "sky": 1.0, "lights": 0.0},
 	GameSettings.TimeOfDay.AFTERNOON: {"elev": 30.0, "azim": 210.0, "sun": Color(1.0, 0.94, 0.84), "energy": 1.2,
-		"top": Color(0.32, 0.5, 0.82), "horizon": Color(0.8, 0.84, 0.9), "sky": 1.0},
+		"top": Color(0.32, 0.5, 0.82), "horizon": Color(0.8, 0.84, 0.9), "sky": 1.0, "lights": 0.0},
 	GameSettings.TimeOfDay.SUNSET: {"elev": 5.0, "azim": 235.0, "sun": Color(1.0, 0.62, 0.38), "energy": 0.9,
-		"top": Color(0.3, 0.36, 0.62), "horizon": Color(0.98, 0.7, 0.52), "sky": 0.9},
+		"top": Color(0.3, 0.36, 0.62), "horizon": Color(0.98, 0.7, 0.52), "sky": 0.9, "lights": 0.75},
 	GameSettings.TimeOfDay.NIGHT: {"elev": 40.0, "azim": 190.0, "sun": Color(0.62, 0.72, 1.0), "energy": 0.32,
-		"top": Color(0.02, 0.04, 0.12), "horizon": Color(0.1, 0.14, 0.26), "sky": 0.35},
+		"top": Color(0.02, 0.04, 0.12), "horizon": Color(0.1, 0.14, 0.26), "sky": 0.35, "lights": 1.0},
 }
 ## Match my clock: [hour, look] over the day, blended in between.
 const CLOCK_KEYS := [[0.0, GameSettings.TimeOfDay.NIGHT], [5.0, GameSettings.TimeOfDay.NIGHT],
@@ -387,16 +393,14 @@ func _set_course(resSettings: DownhillTerrainSettings) -> void:
 		resSettings.tilt_degrees = [12.0, 17.0, 22.0, 27.0][intStyle]
 		resSettings.detail_height = lerpf(420.0, 620.0, clampf((resSettings.tilt_degrees - 12.0) / 15.0, 0.0, 1.0))
 	resSettings.course_tree_margin = fltPisteTreeMargin
-	# Ramps halfway between two flags (or gates), every few gaps, as Race places them.
+	# Ramps halfway between two flags (or gates), every few gaps (Race says where the flags are).
 	var bolSlalom := GameSettings.play_mode == GameSettings.PlayMode.SLALOM
 	var intEvery := intSlalomRampEvery if bolSlalom else intDownhillRampEvery
 	resSettings.course_ramp_spacing = 0.0
 	if intEvery > 0:
-		var fltSpacing: float = fltSlalomSpacing * Race.STYLE_SLALOM_SPACING[intStyle] if bolSlalom else fltGateSpacing * Race.STYLE_GATE_SPACING[intStyle]
-		var intStep := maxi(int(round(fltSpacing / 8.0)), 2)
-		var intFirstGate := Race.START_INDEX + intStep + 2
-		resSettings.course_ramp_spacing = float(intStep * intEvery) * 8.0
-		resSettings.course_ramp_first = (float(intFirstGate) + float(intStep) * (float(intEvery) - 0.5)) * 8.0
+		var intStep := Race.gate_step(bolSlalom, intStyle, fltSlalomSpacing if bolSlalom else fltGateSpacing)
+		resSettings.course_ramp_spacing = float(intStep * intEvery) * Race.POINT_STEP
+		resSettings.course_ramp_first = (float(Race.first_gate(intStep)) + float(intStep) * (float(intEvery) - 0.5)) * Race.POINT_STEP
 		resSettings.course_ramp_offset = fltSlalomRampOffset if bolSlalom else fltDownhillRampOffset
 
 
@@ -420,6 +424,7 @@ func _apply_look() -> void:
 	resSky.sky_horizon_color = colHorizon
 	resSky.ground_horizon_color = colHorizon
 	resSky.energy_multiplier = dicLook.sky
+	RenderingServer.global_shader_parameter_set("night_lights", dicLook.lights)
 	_nodWorld.environment.ambient_light_energy = lerpf(0.35, 1.0, clampf(float(dicLook.sky), 0.0, 1.0))
 	if nodAtmosphere != null:
 		_fltFogTarget = 0.00035 if bolSnowing else 0.00005
@@ -626,6 +631,14 @@ func _restart() -> void:
 	_reload(true)
 
 
+## R: the ride waits while a card asks if you're sure.
+func _ask_restart() -> void:
+	if state != State.RIDING:
+		return
+	state = State.MENU
+	nodHud.show_confirm()
+
+
 func _pause() -> void:
 	if state != State.RIDING:
 		return
@@ -685,8 +698,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		KEY_M:
 			nodAudio.set_muted(not nodAudio.muted)
 		KEY_R:
-			if state == State.RIDING:
-				_restart()
+			_ask_restart()
 		KEY_N:
 			if state == State.RIDING:
 				GameSettings.ride_seed += 1
