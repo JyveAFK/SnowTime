@@ -36,6 +36,9 @@ const STYLE_SLALOM_OFFSET := [0.8, 1.0, 1.2, 1.4]
 const STYLE_GATE_SPACING := [1.2, 1.0, 0.85, 0.7]
 const STYLE_GATE_WIDTH := [1.2, 1.0, 0.9, 0.8]
 
+## Metres between the course's points (DownhillTerrain's course step).
+const POINT_STEP := 8.0
+
 ## Slalom: metres between flags along the course, and how far each flag sits from the line.
 ## Further apart and closer in is easier and faster; closer together and further out is
 ## harder and slower.
@@ -73,6 +76,7 @@ var _intNextGate := 0
 var _fltGateHalf := 13.0
 var _matFlag: StandardMaterial3D
 var _matProps: StandardMaterial3D
+var _matVillage: ShaderMaterial
 var _vc3StopPoint := Vector3.ZERO # world
 var _fltLastRide := 0.0 # The rider's own clock at the last update (the race runs on it).
 
@@ -92,6 +96,8 @@ func setup(nodTerrainIn: DownhillTerrain, intModeIn: int, intStyle: int) -> void
 	_matProps = StandardMaterial3D.new()
 	_matProps.vertex_color_use_as_albedo = true
 	_matProps.roughness = 0.85
+	_matVillage = ShaderMaterial.new()
+	_matVillage.shader = load("res://shaders/village.gdshader")
 	_build_gates(intStyle)
 	if bolTracks:
 		_build_tracks()
@@ -99,8 +105,20 @@ func setup(nodTerrainIn: DownhillTerrain, intModeIn: int, intStyle: int) -> void
 	_build_banner(_intFinish, 1.6, true)
 	_build_village()
 	print("[SnowTime] %s course: %.1f km, %d flags, finish %.0f m down" % [GameSettings.PLAY_NAMES[intMode],
-		float(_intFinish) * 8.0 / 1000.0, gateArray.size(),
+		float(_intFinish) * POINT_STEP / 1000.0, gateArray.size(),
 		resSettings.height(_vc2PointArray[0].x, _vc2PointArray[0].y) - resSettings.height(_vc2PointArray[_intFinish].x, _vc2PointArray[_intFinish].y)])
+
+
+## Course points from one flag (or gate) to the next, for the inspector's spacing in metres
+## and the course style. Main places the ramps from this too, so they stay between the flags.
+static func gate_step(bolSlalom: bool, intStyle: int, fltSpacing: float) -> int:
+	var fltScale: float = STYLE_SLALOM_SPACING[intStyle] if bolSlalom else STYLE_GATE_SPACING[intStyle]
+	return maxi(int(round(fltSpacing * fltScale / POINT_STEP)), 2)
+
+
+## The course point the first flag (or gate) stands at.
+static func first_gate(intStep: int) -> int:
+	return START_INDEX + intStep + 2
 
 
 ## Back to the start: clock reset, every flag up again.
@@ -259,12 +277,11 @@ func _build_gates(intStyle: int) -> void:
 	gateArray.clear()
 	intStyle = clampi(intStyle, 0, 3)
 	var bolSlalom := intMode == GameSettings.PlayMode.SLALOM
-	var fltSpacing: float = fltSlalomSpacing * STYLE_SLALOM_SPACING[intStyle] if bolSlalom else fltGateSpacing * STYLE_GATE_SPACING[intStyle]
 	var fltOffset: float = fltSlalomOffset * STYLE_SLALOM_OFFSET[intStyle]
 	_fltGateHalf = fltGateWidth * STYLE_GATE_WIDTH[intStyle] * 0.5
 	var fltSize := fltSlalomFlagSize if bolSlalom else fltDownhillFlagSize
-	var intStep := maxi(int(round(fltSpacing / 8.0)), 2)
-	var intI := START_INDEX + intStep + 2
+	var intStep := gate_step(bolSlalom, intStyle, fltSlalomSpacing if bolSlalom else fltGateSpacing)
+	var intI := first_gate(intStep)
 	var intK := 0
 	while intI < _intFinish - 4:
 		var vc2Across := _across(intI)
@@ -470,7 +487,8 @@ func _build_banner(intI: int, fltScale: float, bolFinish: bool) -> void:
 ## The village round the finish: chalets with snow on their roofs in a ring round the finish
 ## area, open up the course so you ride in through the gap, a second ring behind, a clock
 ## tower and benches inside (from Downhill Surf's town pieces, dressed for snow). Any spot on
-## a lift's line or the piste is left free.
+## a lift's line or the piste is left free. The windows and clock faces light up at night
+## (shaders/village.gdshader).
 func _build_village() -> void:
 	var resSettings := nodTerrain.settings
 	var vc2Finish := _vc2PointArray[_intFinish]
@@ -514,14 +532,14 @@ func _build_village() -> void:
 	st.generate_normals()
 	var nodHouses := MeshInstance3D.new()
 	nodHouses.mesh = st.commit()
-	nodHouses.material_override = _matProps
+	nodHouses.material_override = _matVillage
 	nodHouses.position = vc3Origin
 	add_child(nodHouses)
 	# The clock tower inside the ring, off to one side of where you stop, facing the finish.
 	var vc2TowerOut := (vc2Dir * 0.5 + vc2Side * 0.87).normalized()
 	var nodTower := MeshInstance3D.new()
 	nodTower.mesh = Placeholders.clock_tower()
-	nodTower.material_override = _matProps
+	nodTower.material_override = _matVillage
 	nodTower.position = _scene(vc2Centre + vc2TowerOut * fltVillageRadius * 0.6, -0.4)
 	nodTower.rotation.y = atan2(-vc2TowerOut.x, -vc2TowerOut.y)
 	add_child(nodTower)

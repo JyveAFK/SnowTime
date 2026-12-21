@@ -23,6 +23,9 @@ var _nodSplashText: Label
 var _nodTitle: PanelContainer
 var _nodMenu: PanelContainer
 var _nodMenuInfo: Label
+var _nodConfirm: PanelContainer
+var _nodKeepRiding: Button
+var _bolFinishBehind := false # The finish card was up when R was pressed.
 var _nodOptions: OptionsMenu
 var _nodRide: Button
 var _nodResume: Button
@@ -118,6 +121,7 @@ func _ready() -> void:
 
 	_build_title()
 	_build_menu()
+	_build_confirm()
 	_nodOptions = OptionsMenu.new()
 	_nodOptions.visible = false
 	_nodRoot.add_child(_nodOptions)
@@ -305,6 +309,21 @@ func _build_menu() -> void:
 	_nodMenu.visible = false
 
 
+## The card R brings up, so a stray key can't throw a run away.
+func _build_confirm() -> void:
+	_nodConfirm = Ui.card(_nodRoot, 0.78)
+	var vbx := _nodConfirm.get_child(0) as VBoxContainer
+	vbx.add_child(Ui.title("Restart?", 40))
+	var nodText := Ui.text("You'll go back to the start and lose this run.", 18)
+	nodText.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	vbx.add_child(nodText)
+	_nodKeepRiding = Ui.button("Keep riding", func() -> void: resume_pressed.emit(), 52.0)
+	vbx.add_child(_nodKeepRiding)
+	vbx.add_child(Ui.button("Restart", func() -> void: restart_pressed.emit(), 46.0))
+	_nodConfirm.custom_minimum_size = Vector2(420, 0)
+	_nodConfirm.visible = false
+
+
 ## The loading card (over the sky), or with bolSplash the full load screen (first start).
 func set_loading(bolOn: bool, strText := "", bolSplash := false) -> void:
 	_nodLoading.visible = bolOn and not bolSplash
@@ -355,13 +374,24 @@ func show_menu(strInfo: String) -> void:
 	_focus.call_deferred(_nodResume)
 
 
+func show_confirm() -> void:
+	_bolFinishBehind = _nodFinish.visible
+	_nodFinish.visible = false
+	_nodConfirm.visible = true
+	_focus.call_deferred(_nodKeepRiding)
+
+
 func close_menu() -> void:
 	_nodMenu.visible = false
+	if _nodConfirm.visible and _bolFinishBehind:
+		_nodFinish.visible = true
+		_focus.call_deferred(_nodFinishNext)
+	_nodConfirm.visible = false
 	_nodOptions.visible = false
 
 
 func is_menu_open() -> bool:
-	return _nodMenu.visible or _nodOptions.visible
+	return _nodMenu.visible or _nodOptions.visible or _nodConfirm.visible
 
 
 ## Esc in the options: back to where they were opened from. True if it did something.

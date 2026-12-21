@@ -1,5 +1,5 @@
 extends SceneTree
-## Headless check of the round 5 riding bits: a race waits still at the start until W, Shift
+## Headless check of the round 5 riding bits: a race waits still at the start until W, Space
 ## jumps, and sliding backwards swings the board round to face the way you're going.
 ## Run: godot --headless --path . -s tools/ride_test.gd
 
@@ -38,7 +38,7 @@ func _run() -> void:
 	await _frames(90)
 	# Jump.
 	var fltY := nodRider.global_position.y - nodRider.ground_height(nodRider.global_position.x, nodRider.global_position.z)
-	nodRider.bolInputJump = true # (what Shift does)
+	nodRider.bolInputJump = true # (what Space does)
 	var fltTop := 0.0
 	var bolAir := false
 	var fltUntil := Time.get_ticks_msec() + 2000.0
