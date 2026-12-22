@@ -223,6 +223,13 @@ everything does. These notes are the reasons and the checks.
   now sets it from `lights` in `LOOKS`, and the village has its own shader (same look by day).
 - Flag places: one source, `Race.gate_step()` and `Race.first_gate()`, for flags and ramps.
 
+## Build 8 (22 Dec, owner's next-build list)
+
+- Faster terrain loading, all in DownhillTerrain (see "Faster cell building" in its HANDOFF). The
+  mountain is the same. Headless on 4 cores: title 4.4 s to 3.6 s, full view 17.2 s to 13.4 s.
+- Checked: ride, menu, gap, landing and both feature tests, and autopilot runs in all three modes,
+  no crashes. The autopilot misses slalom flags at 5x speed, as it did before this build.
+
 ## Known, not done
 
 - The terrain's rises drop away very steeply on their far side (it was made for flying over,
