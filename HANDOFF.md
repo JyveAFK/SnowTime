@@ -230,6 +230,22 @@ everything does. These notes are the reasons and the checks.
 - Checked: ride, menu, gap, landing and both feature tests, and autopilot runs in all three modes,
   no crashes. The autopilot misses slalom flags at 5x speed, as it did before this build.
 
+## Build 9 (23 Dec, owner's next-build list)
+
+- The terrain addon is now the same as DownhillTerrain's build 9 (its PR 12, plus the rainbow trees
+  fix). New here: the 60 fps target, no cracks between near and far ground, the ground ahead loads
+  first. The reasons are in DownhillTerrain's HANDOFF.
+- Loading: the 60 fps target also held back building behind the loading screen, where there is nothing
+  to keep smooth. Main turns `target_fps` off until `_start()`, then puts back the node's own value.
+  Drawn on lavapipe, launch to title: 51 s in build 8, 97 s with the target on, 61 s with this.
+- Collision is off here, so the invisible-bump fix changes nothing in this game.
+- Checked on 4.5.1: ride, menu, gap, landing and both feature tests, and autopilot runs in all three
+  modes. On 4.8: the same tests, Freestyle and Slalom. `feature_shots` pictures of the ramp, crevice
+  and rocks look the same as build 8. Not checked: a real GPU, a web export.
+- The headless tests read the options saved on this machine, and the menu test changes them: ride and
+  gap test results then differ (in build 8 too). Give each run an empty `XDG_DATA_HOME` to compare builds,
+  and the gap test `-- --forest=0.62`, or it finds few thick trees.
+
 ## Known, not done
 
 - The terrain's rises drop away very steeply on their far side (it was made for flying over,
