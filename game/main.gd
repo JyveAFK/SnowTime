@@ -144,6 +144,7 @@ var _intShifts := 0
 var _intLanded := 0
 var _bolWasAir := false
 var _fltLoadClock := 0.0
+var _intTargetFps := 60 # The terrain's own target_fps, held back while loading.
 var _fltTitleShot := 0.0
 var _bolLoadShot := false
 var _intViewCells := 5
@@ -259,6 +260,9 @@ func _build_world() -> void:
 	var bolStraightOn := GameSettings.ride_on_load or _bolAutoplay
 	nodTerrain.view_cells = _intViewCells if bolStraightOn else mini(intTitleViewCells, _intViewCells)
 	nodTerrain.view_radius = 0.0 if bolStraightOn else fltTitleViewRadius
+	# Nothing to keep smooth behind the loading screen: build at full speed, then _start() puts it back.
+	_intTargetFps = nodTerrain.target_fps
+	nodTerrain.target_fps = 0
 	nodTerrain.start()
 
 	if DisplayServer.get_name() != "headless" and not OS.get_cmdline_user_args().has("--noclouds"):
@@ -525,6 +529,7 @@ func _start() -> void:
 	nodRider.visible = true
 	nodRider.bolRiding = true
 	nodCamera.snap()
+	nodTerrain.target_fps = _intTargetFps
 	nodHud.set_loading(false)
 	if GameSettings.ride_on_load or _bolAutoplay:
 		GameSettings.ride_on_load = false
